@@ -49,3 +49,8 @@ with the source, the commit and the licence. Do not edit a copied file.
 Search Mathlib, the PrimeNumberTheoremAnd project, the projects in
 [prior-art.md](prior-art.md), GitHub code search and the literature first. Record in the
 pull request what the search found, and add a new result to `prior-art.md`.
+
+`scripts/prior-art <term> [<term> ...]` runs the GitHub code search for Lean files. It
+prints the hits by repository and says which projects of `prior-art.md` are among them.
+Give it each name that the result can have, in `snake_case` and in `CamelCase`. An empty
+result is not a proof that no project has the result.

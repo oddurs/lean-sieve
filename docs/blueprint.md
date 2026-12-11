@@ -1,27 +1,54 @@
 # Blueprint
 
-The dependency graph of the statements that are not yet proved. Each node names the
-statement, what it needs, and where the argument comes from. Update the node when a proof
-merges.
+The dependency graph of the statements. Each row of a node table is one node. The tables
+are the only record of the state of a node. `scripts/check-blueprint` reads them and
+compares them with `Audit.lean`. `scripts/task lint` runs the check.
+
+## Format of a node table
+
+Each node table has these six columns, in this order. A cell cannot contain the character
+`|`. Each line that starts with `|` in this file must be a line of a node table.
+
+- **Node**: the id, one capital letter and a number. Each id occurs once.
+- **State**: `proved` when the proof is merged. `stated` when the statement is in
+  `Challenge/` and the proof is absent. `planned` when no statement is in `Challenge/`.
+- **Statement**: the name of the statement in `Challenge/`, without the namespace. The
+  cell is empty for a node that has no statement of its own.
+- **Needs**: the ids of the nodes that the proof uses, with commas between them.
+- **Description**: what the node says.
+- **Source**: the file of the proof, or what the node needs from outside the plan.
+
+The check enforces these rules:
+
+- A `proved` node with a statement has an `audit` line in `Audit.lean`. Each `audit` line
+  has a `proved` node.
+- A `proved` node needs `proved` nodes only.
+- A `stated` node names a statement. A `planned` node names none.
+- Each statement that a node names is a definition in `Challenge/`. One node names it.
+
+When a proof merges, change the state of its node in the same pull request.
+
+## Brun–Titchmarsh
+
+| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|
+| B1 | proved | `BrunTitchmarshWithLevel` | | The Brun–Titchmarsh bound with the sieve level `z` as a parameter. The proof restates `BrunTitchmarsh.primesBetween_le` of the PrimeNumberTheoremAnd project. | `LeanSieve/BrunTitchmarsh.lean` |
 
 ## Twin primes
 
-Proved. `Challenge.TwinPrimeCountBound` and `Challenge.BrunTheorem` have audit lines in
-`Audit.lean`.
-
 The argument is the Selberg sieve applied to the values `n (n + 2)` for `n < N`. The
 Selberg bound itself, `SelbergSieve.selberg_bound_simple`, comes from the
-PrimeNumberTheoremAnd project.
+PrimeNumberTheoremAnd project. The proof files are in `LeanSieve/TwinPrimes/`.
 
-| Node | Statement | Proof |
-|---|---|---|
-| T1 | The number of roots of `a (a + 2)` modulo `d` is multiplicative in `d`. It is 1 for `d = 2` and 2 for an odd prime. | `LeanSieve/TwinPrimes/RootCount.lean` |
-| T2 | The count of `n < N` with `d ∣ n (n + 2)` differs from `ρ(d) N / d` by at most `ρ(d)`. | `RootCount.lean`, `Sieve.lean` |
-| T3 | The sieve `twinSieve`, and its sifted sum bounds the twin primes above `z`. | `Sieve.lean`, `Count.lean` |
-| T4 | The Selberg sum is at least `(log z) ^ 2 / 64`. | `BoundingSum.lean` |
-| T5 | The remainder sum is at most `z (1 + log z) ^ 6`. | `Sieve.lean` |
-| T6 | `TwinPrimeCountBound`, with `z = N ^ (1 / 4)`. | `Count.lean` |
-| T7 | `BrunTheorem`, by a sum over dyadic blocks. | `Brun.lean` |
+| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|
+| T1 | proved | | | The number of roots of `a (a + 2)` modulo `d` is multiplicative in `d`. It is 1 for `d = 2` and 2 for an odd prime. | `RootCount.lean` |
+| T2 | proved | | T1 | The count of `n < N` with `d ∣ n (n + 2)` differs from `ρ(d) N / d` by at most `ρ(d)`. | `RootCount.lean`, `Sieve.lean` |
+| T3 | proved | | T2 | The sieve `twinSieve`, and its sifted sum bounds the twin primes above `z`. | `Sieve.lean`, `Count.lean` |
+| T4 | proved | | T1, T3 | The Selberg sum is at least `(log z) ^ 2 / 64`. | `BoundingSum.lean` |
+| T5 | proved | | T2, T3 | The remainder sum is at most `z (1 + log z) ^ 6`. | `Sieve.lean` |
+| T6 | proved | `TwinPrimeCountBound` | T3, T4, T5 | The bound for the count of twin primes, with `z = N ^ (1 / 4)`. | `Count.lean` |
+| T7 | proved | `BrunTheorem` | T6 | Brun's theorem, by a sum over dyadic blocks. | `Brun.lean` |
 
 Reference: Halberstam and Richert, *Sieve Methods*, Theorem 3.11 and its corollary for
 twin primes.
@@ -40,33 +67,37 @@ counts the members of `A` with no prime factor below `z`.
 
 ### Stage 1: the linear sieve
 
-| Node | Statement | Needs |
-|---|---|---|
-| L1 | The functions `F` and `f`: continuous solutions of `(s F(s))' = f(s - 1)` and `(s f(s))' = F(s - 1)` with `F(s) = 2 e ^ γ / s` for `s ≤ 3` and `f(s) = 0` for `s ≤ 2`. Their values on `[1, 4]`, with `f(4) = e ^ γ log 3 / 2`. | Calculus in Mathlib |
-| L2 | The beta sieve with `β = 2`: the weights are upper and lower Möbius weights with support below `D`. | The beta sieve weights of formal-papers |
-| L3 | The theorem of Jurkat and Richert: for a sieve of dimension 1, `S ≤ X V(z) (F(s) + o(1)) + R` and `S ≥ X V(z) (f(s) - o(1)) - R`, with `s = log D / log z` and `R` the remainder sum to level `D`. | L1, L2, the fundamental lemma of formal-papers |
+| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|
+| L1 | planned | | | The functions `F` and `f`: continuous solutions of `(s F(s))' = f(s - 1)` and `(s f(s))' = F(s - 1)` with `F(s) = 2 e ^ γ / s` for `s ≤ 3` and `f(s) = 0` for `s ≤ 2`. Their values on `[1, 4]`, with `f(4) = e ^ γ log 3 / 2`. | Calculus in Mathlib |
+| L2 | planned | | | The beta sieve with `β = 2`: the weights are upper and lower Möbius weights with support below `D`. | The beta sieve weights of formal-papers |
+| L3 | planned | | L1, L2 | The theorem of Jurkat and Richert: for a sieve of dimension 1, `S ≤ X V(z) (F(s) + o(1)) + R` and `S ≥ X V(z) (f(s) - o(1)) - R`, with `s = log D / log z` and `R` the remainder sum to level `D`. | The fundamental lemma of formal-papers |
 
 The statement of L3 goes in `Challenge/` in its own pull request, after a source is read.
 atlas-lean states a form of L3 as the target `calzado_linear_sieve`.
 
 ### Stage 2: the three sums
 
-| Node | Statement | Needs |
-|---|---|---|
-| C1 | The weighted inequality: the count of `p ≤ N` with `IsP2 (p + 2)` is at least `S(A, z) - (1 / 2) ∑ S(A_q, z) - (1 / 2) S(B, y) - O(N ^ (7 / 8))`. The sum is over the primes `z ≤ q < y`. `B` is the set of `p₁ p₂ p₃ - 2` with `z ≤ p₁ < y ≤ p₂ ≤ p₃` and `p₁ p₂ p₃ - 2 ≤ N`. | Elementary |
-| C2 | The sieve for `A`: density `g(p) = 1 / (p - 1)` for odd `p`, `g(2) = 0`, dimension 1, and `V(z)` in terms of the twin prime constant and `log z`. | Mertens' theorem |
-| C3 | The remainder sum for `A` to level `N ^ (1 / 2) / (log N) ^ B` is `O(N / (log N) ^ 3)`. | Bombieri–Vinogradov of formal-papers |
-| C4 | Lower bound for `S(A, z)` with `f(4)`. | L3, C2, C3 |
-| C5 | Upper bound for `∑ S(A_q, z)` with `F(4 - 8 u)`, where `q = N ^ u`. | L3, C2, C3 |
-| C6 | The switching step: an upper bound for `S(B, y)` with `F`. The remainder sum for `B` needs a Bombieri–Vinogradov estimate for the products `p₁ p₂ p₃`. | L3, the large sieve of formal-papers |
-| C7 | The numerical inequality: the main terms of C4, C5 and C6 leave a positive constant. | Interval arithmetic |
-| C8 | `ChenTwinCountBound` | C1, C4, C5, C6, C7 |
-| C9 | `ChenTwinTheorem` | C8 |
+| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|
+| C1 | planned | | | The weighted inequality: the count of `p ≤ N` with `IsP2 (p + 2)` is at least `S(A, z) - (1 / 2) ∑ S(A_q, z) - (1 / 2) S(B, y) - O(N ^ (7 / 8))`. The sum is over the primes `z ≤ q < y`. `B` is the set of `p₁ p₂ p₃ - 2` with `z ≤ p₁ < y ≤ p₂ ≤ p₃` and `p₁ p₂ p₃ - 2 ≤ N`. | Elementary |
+| C2 | planned | | | The sieve for `A`: density `g(p) = 1 / (p - 1)` for odd `p`, `g(2) = 0`, dimension 1, and `V(z)` in terms of the twin prime constant and `log z`. | Mertens' theorem |
+| C3 | planned | | | The remainder sum for `A` to level `N ^ (1 / 2) / (log N) ^ B` is `O(N / (log N) ^ 3)`. | Bombieri–Vinogradov of formal-papers |
+| C4 | planned | | L3, C2, C3 | Lower bound for `S(A, z)` with `f(4)`. | |
+| C5 | planned | | L3, C2, C3 | Upper bound for `∑ S(A_q, z)` with `F(4 - 8 u)`, where `q = N ^ u`. | |
+| C6 | planned | | L3 | The switching step: an upper bound for `S(B, y)` with `F`. The remainder sum for `B` needs a Bombieri–Vinogradov estimate for the products `p₁ p₂ p₃`. | The large sieve of formal-papers |
+| C7 | planned | | | The numerical inequality: the main terms of C4, C5 and C6 leave a positive constant. | Interval arithmetic |
+| C8 | stated | `ChenTwinCountBound` | C1, C4, C5, C6, C7 | The lower bound `c N / (log N) ^ 2` for the count of `p ≤ N` with `IsP2 (p + 2)`. | |
+| C9 | stated | `ChenTwinTheorem` | C8 | Infinitely many primes `p` have `IsP2 (p + 2)`. | |
 
 ### Stage 3: the Goldbach form
 
 `ChenGoldbachTheorem` repeats stage 2 for `A = {N - p : p < N, p ∤ N}`. The density and the
 constant then depend on `N`, so each estimate of stage 2 must be uniform in `N`.
+
+| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|
+| G1 | stated | `ChenGoldbachTheorem` | L3 | Each large even number is the sum of a prime and a number with `IsP2`. The nodes between L3 and this node are not written. | |
 
 ### Open questions
 
