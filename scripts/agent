@@ -21,6 +21,8 @@ usage: scripts/agent <command>
   sync                 rebase the current branch onto the default branch
   land [<number>]      rebase, wait for CI, squash-merge, then do what done does.
                        In the primary checkout, <number> names the pull request.
+  queue <number>...    in the primary checkout: land each pull request in the
+                       given order, and stop at the first that does not land
   done                 after the merge: remove the worktree, the branch and the
                        scratch directory
   list                 worktrees with their branches and pull request state
@@ -252,12 +254,55 @@ cmd_pr() {
   fi
 }
 
+# The file that imports each proof file. Two pull requests that each add a proof file
+# both add a line to its import list, so a rebase conflicts there more than anywhere else.
+import_list=LeanSieve.lean
+import_line='^(public )?(meta )?import [A-Za-z0-9_.]+$'
+
+# Resolve the conflict of a stopped rebase when the import list is its only place: keep the
+# import lines of both sides, sorted, each one time. Fail and change nothing when another
+# file has a conflict, and when a conflict holds a line that is not an import line.
+resolve_import_conflict() {
+  unmerged=$(git diff --name-only --diff-filter=U) || return 1
+  [ "$unmerged" = "$import_list" ] || return 1
+  file=$top/$import_list
+  # The copy without the markers goes in the git directory, so the tree gets no new file.
+  clean=$(git rev-parse --absolute-git-dir)/agent-import-list || return 1
+  # With the conflict style diff3, a conflict also shows the lines of the common base.
+  # The first program skips them. A line of a side that is not an import line ends it.
+  awk -v import="$import_line" '
+    /^<<<<<<< / { side = 1; next }
+    /^\|\|\|\|\|\|\| / && side { base = 1; next }
+    /^=======$/ && side { base = 0; next }
+    /^>>>>>>> / && side { side = 0; next }
+    base { next }
+    side && $0 !~ import { exit 1 }
+    { print }' "$file" >"$clean" || {
+    rm -f "$clean"
+    return 1
+  }
+  {
+    awk -v import="$import_line" '$0 ~ import { exit } { print }' "$clean"
+    grep -E "$import_line" "$clean" | LC_ALL=C sort -u
+    awk -v import="$import_line" '$0 ~ import { seen = 1; next } seen { print }' "$clean"
+  } >"$file" || die "cannot write $file"
+  rm -f "$clean"
+  git add -- "$file" || die "cannot stage $file"
+}
+
 # Rebase the current branch onto origin/$1. $2 names the command to run after a conflict.
 rebase_onto() {
-  git rebase "origin/$1" ||
-    die "the rebase onto origin/$1 stopped. Resolve each conflict, then run" \
-      "'git add <file>' and 'git rebase --continue'. Then run '$2'." \
-      "To return to the state before the rebase, run 'git rebase --abort'."
+  git rebase "origin/$1" && return 0
+  # Each commit of the branch can stop the rebase one time.
+  while resolve_import_conflict; do
+    say "resolved a conflict in the import list of $import_list:" \
+      "kept the import lines of both sides, sorted, each one time"
+    # The editor would ask for the message of the commit. The message does not change.
+    git -c core.editor=true rebase --continue && return 0
+  done
+  die "the rebase onto origin/$1 stopped. Resolve each conflict, then run" \
+    "'git add <file>' and 'git rebase --continue'. Then run '$2'." \
+    "To return to the state before the rebase, run 'git rebase --abort'."
 }
 
 cmd_sync() {
@@ -456,7 +501,6 @@ cmd_land() {
     rebase_onto "$default" "scripts/agent land"
     head=$(git rev-parse HEAD) || die "cannot read HEAD"
   fi
-  pushed=no
   if [ "$head" != "$remote" ]; then
     say "pushing $head to origin/$branch"
     # The lease names the commit that this run read, so a push by another person
@@ -464,22 +508,35 @@ cmd_land() {
     git push --force-with-lease="$branch:$remote" origin "$branch" ||
       die "the push failed, so nothing was merged." \
         "Fix what the output above names, then run 'scripts/agent land' again."
-    pushed=yes
   fi
   if git config --get "$key" >/dev/null; then
     git config --unset "$key" || die "cannot remove git config $key"
   fi
 
-  # GitHub updates the pull request some seconds after a push.
-  register=$(seconds AGENT_LAND_REGISTER_TIMEOUT "${AGENT_LAND_REGISTER_TIMEOUT:-300}")
+  # GitHub updates the pull request some seconds after a push: the push of this run, or a
+  # push just before it. The wait is safe for any head, because the merge below names the
+  # commit. It is useful only for a head that the branch holds or held: the commit that this
+  # run replaced, a commit under HEAD, or a commit that a rebase replaced. Another head is
+  # the work of another person, and no wait brings it to local HEAD.
+  head_timeout=$(seconds AGENT_LAND_HEAD_TIMEOUT "${AGENT_LAND_HEAD_TIMEOUT:-120}")
   interval=$(seconds AGENT_LAND_INTERVAL "${AGENT_LAND_INTERVAL:-15}")
+  # The pull request follows in seconds, so this wait asks more often than the wait for CI.
+  [ "$interval" -le 3 ] || interval=3
   started=$(date +%s)
   while :; do
     read_pr "$pr_number"
     [ "$pr_head" != "$head" ] || break
-    [ "$pushed" = yes ] && [ "$(($(date +%s) - started))" -lt "$register" ] ||
-      die "the pull request head and local HEAD differ, so nothing was merged." \
-        "pull request head: $pr_head. local HEAD: $head."
+    if [ "$pr_head" != "$remote" ] &&
+      ! git merge-base --is-ancestor "$pr_head" "$head" 2>/dev/null &&
+      ! git reflog show --format=%H "$branch" | grep -qx "$pr_head"; then
+      die "the pull request head is a commit that $branch does not hold, so nothing was merged." \
+        "pull request head: $pr_head. local HEAD: $head." \
+        "Read $pr_url. Fetch the commit and rebase onto it, or push the local branch."
+    fi
+    [ "$(($(date +%s) - started))" -lt "$head_timeout" ] ||
+      die "the pull request did not show local HEAD in $head_timeout s, so nothing was merged." \
+        "pull request head: $pr_head. local HEAD: $head." \
+        "Run 'scripts/agent land' again, or set AGENT_LAND_HEAD_TIMEOUT to wait longer."
     say "the pull request does not show $head yet. Waiting."
     sleep "$interval"
   done
@@ -505,6 +562,36 @@ cmd_land() {
   cleanup "$branch" "$default"
   say "landed. The primary checkout is:"
   printf '%s\n' "$root"
+}
+
+# Land each pull request in the given order. `land` rebases a branch that is behind, so each
+# pull request gets the merge before it, and CI runs on that state.
+cmd_queue() {
+  [ "$#" -gt 0 ] ||
+    die "queue needs the number of each pull request, in the order of the merges"
+  [ "$top" = "$root" ] ||
+    die "queue lands by number, and only the primary checkout does that. Run it in $root."
+  for number in "$@"; do
+    case $number in
+      '' | *[!0-9]*) die "queue takes pull request numbers, and '$number' is not a number" ;;
+    esac
+  done
+  landed=''
+  while [ "$#" -gt 0 ]; do
+    number=$1
+    shift
+    say "queue: landing pull request #$number"
+    # A new process, because land changes the directory and removes the worktree.
+    if ! "$root/scripts/agent" land "$number"; then
+      say "queue: landed:${landed:- none}"
+      [ "$#" -eq 0 ] || say "queue: not started:$(printf ' #%s' "$@")"
+      die "queue: pull request #$number did not land, so the queue stopped." \
+        "Correct the cause that the output above names, then run the queue again" \
+        "from #$number."
+    fi
+    landed="$landed #$number"
+  done
+  say "queue: landed:$landed"
 }
 
 cmd_done() {
@@ -538,6 +625,7 @@ case "$command" in
   pr) cmd_pr "$@" ;;
   sync) cmd_sync ;;
   land) cmd_land "$@" ;;
+  queue) cmd_queue "$@" ;;
   done) cmd_done ;;
   list) cmd_list ;;
   *) usage ;;

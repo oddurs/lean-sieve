@@ -1,15 +1,24 @@
 #!/bin/sh
 set -eu
 # Builds each known cheat against the audit and requires that the judge rejects it.
-# `scripts/task cheats` runs this file. It needs the toolchain and about two minutes.
+# `scripts/task cheats` runs this file. It needs the toolchain, a built project and about
+# two minutes.
 #
 # A cheat is a change to a proof file that makes `Audit.lean` build for a statement that
 # has no proof. Each cheat goes into a copy of the project, so the project does not change.
-# The copy is in .lake/cheats, which git ignores, and the test removes it at the end.
+# The copies are in .lake/cheats, which git ignores, and the test removes them at the end.
 # The test fails when `scripts/task compare` passes a cheat, when a rejection has another
-# message than the expected one, and when the copy without a cheat does not pass.
+# message than the expected one, and when a copy without a cheat does not build.
 # It also runs `scripts/task audit:lines`, the check of `scripts/task test` that reads the
 # audit lines outside the project, against the cheat that the check must reject.
+#
+# The test does not run `compare` on a copy without a cheat. CI runs `scripts/task compare`
+# on the project itself, and that run took as long as the longest cheat. A judge that
+# fails for a reason of the copy does not pass this test: each rejection must have the
+# message of its cheat.
+#
+# The comparator takes one processor for minutes. So the changes run in two lanes at the
+# same time, each lane in a copy of its own.
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
@@ -19,9 +28,8 @@ for var in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do
   unset "$var"
 done
 
-# The copy is on the file system of the project, so a hard link to a dependency works.
+# Each copy is on the file system of the project, so a hard link to a dependency works.
 work=$root/.lake/cheats
-dir=$work/copy
 rm -rf "$work"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
@@ -178,40 +186,78 @@ is_a_cheat() {
   fi
 }
 
+# A copy that does not build tests nothing, and a copy that builds a file again has lost
+# the build products of the project.
+copy_builds() {
+  name=clean
+  started=$(date +%s)
+  copy_project
+  echo "  copied the project to $dir in $(($(date +%s) - started)) s"
+  if ! step "lake build Audit" "$work/$lane.clean.log" lake build Audit; then
+    fail "the copy without a cheat builds"
+    cat "$work/$lane.clean.log" >&2
+  elif grep -q "Built " "$work/$lane.clean.log"; then
+    fail "the copy without a cheat is built already (the build made a file again)"
+    cat "$work/$lane.clean.log" >&2
+  else
+    pass "the copy without a cheat builds, and it is built already"
+  fi
+}
+
+lane_macro_and_axiom() {
+  change macro cheat_macro
+  is_a_cheat
+  rejects audit:lines "LeanSieve.cheat has the type True, not $statement"
+  rejects compare "Challenge and solution theorem statement do not match: 'LeanSieve.cheat'"
+
+  change axiom uses_axiom
+  rejects audit:lines "LeanSieve.cheat depends on axioms that are not permitted: .*LeanSieve.cheatAxiom"
+}
+
+lane_skip_kernel() {
+  change skip-kernel cheat_skip_kernel
+  is_a_cheat
+  # `audit:lines` reads the type and the axioms and does not run the kernel, so it passes
+  # this cheat. Only the comparator rejects it.
+  rejects compare "kernel rejected the solution"
+}
+
+# start_lane <name> <function> runs the function in the background, in the copy
+# $work/<name>. The output goes to a file, so the lines of two lanes do not mix.
+# The lane counts its own failures from zero, and its exit status carries them out.
+start_lane() {
+  (
+    lane=$1
+    dir=$work/$lane
+    copy_builds
+    "$2"
+    [ "$failures" -eq 0 ]
+  ) >"$work/$1.out" 2>&1 &
+}
+
+# finish_lane <name> <process> waits for the lane and prints what it wrote.
+finish_lane() {
+  status=0
+  wait "$2" || status=$?
+  echo "lane '$1'"
+  cat "$work/$1.out"
+  if [ "$status" -ne 0 ]; then
+    fail "the lane '$1' passes (exit status $status)"
+  fi
+}
+
 total=$(date +%s)
 echo "test-cheats: the cheats claim a second proof of $statement"
-
-echo "no cheat"
-started=$(date +%s)
-name=clean
-copy_project
-echo "  copied the project to $dir in $(($(date +%s) - started)) s"
-for verb in audit:lines compare; do
-  if step "scripts/task $verb" "$work/clean.$verb.log" scripts/task "$verb"; then
-    pass "$verb passes on the copy without a cheat"
-  else
-    fail "$verb passes on the copy without a cheat"
-    cat "$work/clean.$verb.log" >&2
-  fi
-done
-
-change macro cheat_macro
-is_a_cheat
-rejects audit:lines "LeanSieve.cheat has the type True, not $statement"
-rejects compare "Challenge and solution theorem statement do not match: 'LeanSieve.cheat'"
-
-change skip-kernel cheat_skip_kernel
-is_a_cheat
-# `audit:lines` reads the type and the axioms and does not run the kernel, so it passes
-# this cheat. Only the comparator rejects it.
-rejects compare "kernel rejected the solution"
-
-change axiom uses_axiom
-rejects audit:lines "LeanSieve.cheat depends on axioms that are not permitted: .*LeanSieve.cheatAxiom"
+start_lane macro-and-axiom lane_macro_and_axiom
+first=$!
+start_lane skip-kernel lane_skip_kernel
+second=$!
+finish_lane macro-and-axiom "$first"
+finish_lane skip-kernel "$second"
 
 echo "test-cheats: ran in $(($(date +%s) - total)) s"
 if [ "$failures" -gt 0 ]; then
-  echo "test-cheats: $failures failure(s)" >&2
+  echo "test-cheats: $failures lane(s) failed" >&2
   exit 1
 fi
 echo "test-cheats: all passed"
