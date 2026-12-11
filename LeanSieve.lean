@@ -7,9 +7,12 @@ public import LeanSieve.Chen.Statements
 public import LeanSieve.Chen.Weighted
 public import LeanSieve.FundamentalLemma
 public import LeanSieve.LinearSieve.BetaSieve
+public import LeanSieve.LinearSieve.ExpIntegral
 public import LeanSieve.LinearSieve.Functions
+public import LeanSieve.LinearSieve.Iterates
 public import LeanSieve.LinearSieve.Monotone
 public import LeanSieve.LinearSieve.PartialSummation
 public import LeanSieve.LinearSieve.Recursion
 public import LeanSieve.LinearSieve.Statements
+public import LeanSieve.LinearSieve.Weight
 public import LeanSieve.TwinPrimes.Brun
