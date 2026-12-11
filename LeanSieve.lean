@@ -8,4 +8,6 @@ public import LeanSieve.FundamentalLemma
 public import LeanSieve.LinearSieve.BetaSieve
 public import LeanSieve.LinearSieve.Functions
 public import LeanSieve.LinearSieve.Monotone
+public import LeanSieve.LinearSieve.PartialSummation
+public import LeanSieve.LinearSieve.Recursion
 public import LeanSieve.TwinPrimes.Brun
