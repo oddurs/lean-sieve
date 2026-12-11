@@ -4,6 +4,12 @@ set -eu
 # with Audit.lean and Challenge/. A plan that says "proved" without an audit line, or
 # that omits a proved statement, misleads the reader who chooses the next target.
 #
+# A proved node needs evidence that a program can check: a statement with an audit line, or
+# a list of proofs at the end of its Source cell, as in
+#   Proof: `LeanSieve.foo`, `LeanSieve.Bar.baz`
+# This script checks the form of the list only. `scripts/task audit:lines` reads the same
+# list and checks that each name is a theorem of the project with permitted axioms only.
+#
 # What is a statement: a line in Challenge/ that starts `def <Name> : Prop`, with nothing
 # between the name and the colon. Each statement needs a node. A definition with a binder,
 # such as `def IsP2 (n : ℕ) : Prop`, is a helper: a predicate is not a claim, so no node
@@ -126,6 +132,23 @@ role == "statement" {
 
   needs[id] = cell[4]
   if (cell[5] == "") err(where, id " has no description")
+
+  # The list of proofs is the text after "Proof:", to the end of the Source cell.
+  proofs[id] = 0
+  at = index(cell[6], "Proof:")
+  if (at > 0) {
+    if (cell[2] != "proved")
+      err(where, id " is " cell[2] ", and it names a proof. Only a proved node names a proof.")
+    n = split(substr(cell[6], at + length("Proof:")), item, ",")
+    if (n == 0) err(where, id " has the word \"Proof:\" and no proof after it")
+    for (j = 1; j <= n; j++) {
+      proof = trim(item[j])
+      if (proof !~ /^`LeanSieve\.[^` \t]+`$/)
+        err(where, id " names the proof \"" proof "\". A proof is a name of the namespace LeanSieve between backticks, as in `LeanSieve.foo`. Commas separate the proofs, and the list ends the cell.")
+      else
+        proofs[id]++
+    }
+  }
 }
 
 END {
@@ -136,6 +159,10 @@ END {
     name = statement[id]
     if (state[id] == "proved" && name != "" && !(name in audited))
       err(where, id " is proved, and Audit.lean has no line \"audit Challenge." name " by ...\"")
+    if (state[id] == "proved" && name == "" && proofs[id] == 0)
+      err(where, id " is proved, and it names no statement and no proof. Put the statement in the Statement cell, or end the Source cell with \"Proof: `LeanSieve.<theorem>`\".")
+    if (state[id] == "proved" && name != "") audited_nodes++
+    else if (state[id] == "proved") checked_nodes++
     if (state[id] == "stated" && name == "")
       err(where, id " is stated, and its Statement cell is empty")
     if (state[id] == "planned" && name != "")
@@ -166,5 +193,7 @@ END {
   }
   printf "check-blueprint: %d nodes agree with Audit.lean: %d proved, %d stated, %d planned\n",
     count, tally["proved"], tally["stated"], tally["planned"]
+  printf "check-blueprint: of the proved nodes, %d are audited and %d are checked\n",
+    audited_nodes, checked_nodes
 }
 ' role=audit Audit.lean role=statement "$@" role=plan docs/blueprint.md
