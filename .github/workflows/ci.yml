@@ -60,6 +60,11 @@ jobs:
       - name: Judge each audited proof against its statement
         if: steps.replay.outputs.scope != 'none'
         run: scripts/task compare
+      # A judge that passes each proof also passes each cheat. This step builds the known
+      # cheats in a copy of the project, and it fails when the comparator passes one.
+      - name: Require that the judge rejects each known cheat
+        if: steps.replay.outputs.scope != 'none'
+        run: scripts/task cheats
       - name: Replay the project and what it depends on
         if: steps.replay.outputs.scope == 'project'
         run: scripts/task kernel:project

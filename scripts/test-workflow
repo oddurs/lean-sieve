@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
-# Tests for the commit-msg hook, `scripts/agent start`, `scripts/agent land`, the hooks,
-# `scripts/check-blueprint`, `scripts/prior-art` and the verbs `kernel:scope` and `compare`
-# of `scripts/task`.
+# Tests for the commit-msg hook, `scripts/agent start`, `scripts/agent land`,
+# `scripts/agent scratch`, `scripts/agent pr`, the hooks, `scripts/check-blueprint`,
+# `scripts/prior-art` and the verbs `kernel:scope` and `compare` of `scripts/task`.
 # They run against a scratch clone with a bare origin, so they touch no real remote.
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,6 +14,9 @@ done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# `scripts/agent start` makes a scratch directory for each branch. It must go where the
+# trap removes it.
+export AGENT_SCRATCH_DIR="$tmp/scratch"
 
 failures=0
 pass() { printf '%s\n' "  ok: $*"; }
@@ -371,6 +374,34 @@ new_repo "$tmp/empty-remote"
 git remote add origin "$tmp/empty.git"
 expect "pre-commit accepts the first commit with an empty remote" \
   git commit -q -m "chore: initial commit"
+# After the first commit, a guard that cannot name the default branch must refuse.
+# refused_unresolved <description> makes a change and requires the refusal and its message.
+refused_unresolved() {
+  echo change >>change.txt
+  git add -A
+  if git commit -q -m "chore: change" >"$tmp/hook.out" 2>&1; then
+    fail "$1 (the commit passed)"
+  elif grep -q "cannot resolve the default branch of origin, so the commit is refused" "$tmp/hook.out"; then
+    pass "$1"
+  else
+    fail "$1 (the message did not match)"
+  fi
+}
+refused_unresolved "pre-commit refuses a later commit when the remote has no default branch"
+expect "the refusal names the command that resolves the default branch" \
+  grep -q "git remote set-head origin --auto" "$tmp/hook.out"
+git checkout -q -b feat/unresolved
+refused_unresolved "pre-commit refuses a commit on any branch while the default branch is unknown"
+# The remote-tracking branch exists after a fetch. The test writes it without a network.
+git update-ref refs/remotes/origin/main main
+git remote set-head origin main
+expect "pre-commit accepts the commit after the default branch is resolved" \
+  git commit -q -m "chore: change"
+git checkout -q main
+echo change >>change.txt
+refute "pre-commit then refuses a commit on the default branch" git commit -q -am "chore: change"
+cd "$tmp/no-remote"
+refused_unresolved "pre-commit refuses a later commit without a remote"
 
 echo "agent land"
 # This section builds its own origin, primary checkout and stub, so that it depends on no
@@ -685,6 +716,254 @@ git commit -q -am "feat: extend merged-extra" >/dev/null 2>&1
 refute "refuses to remove a merged branch that has a later local commit" run_land
 expect "prints the later commit id" said "$(git rev-parse HEAD)"
 expect "keeps the worktree that holds the later commit" test -d "$wt"
+
+# A worktree holds the scripts/agent of its own branch. The primary checkout lands a
+# pull request by number, with its own script, in the worktree of the branch.
+run_primary() {
+  (cd "$land/repo" && env PATH="$land/bin:$PATH" GH_STUB_DIR="$land/gh" AGENT_LAND_INTERVAL=0 \
+    scripts/agent land "$@") >"$land/out" 2>&1
+}
+land_case old-script
+# The script of this branch predates the command.
+printf '%s\n' '#!/bin/sh' 'echo "usage: scripts/agent <command>" >&2' 'exit 2' >scripts/agent
+git commit -q -am "chore: use an old script" >/dev/null 2>&1
+git push -q origin feat/old-script
+local_id=$(git rev-parse HEAD)
+scratch=$(cd "$land/repo" && scripts/agent start feat/probe 2>/dev/null | grep "/agent-scratch/" |
+  sed 's/feat-probe$/feat-old-script/')
+refute "the old script of the worktree cannot land" run_land
+expect "lands by number from the primary checkout" run_primary 7
+expect "names the worktree that it lands from" said "Landing from its worktree"
+expect "merges the head of the worktree" \
+  grep -qx "pr merge 7 --squash --match-head-commit $local_id" "$land/gh/log"
+refute "removes the worktree of the landed branch" test -e "$wt"
+refute "deletes the landed branch" \
+  git -C "$land/repo" show-ref --verify --quiet refs/heads/feat/old-script
+case $scratch in
+  "$AGENT_SCRATCH_DIR"/*) pass "the scratch directory is under the scratch location" ;;
+  *) fail "the scratch directory is under the scratch location" ;;
+esac
+refute "removes the scratch directory of the landed branch" test -e "$scratch"
+expect "keeps the scratch directory of another branch" test -d "${scratch%feat-old-script}feat-probe"
+expect "leaves the primary checkout on the default branch" \
+  same "$(git -C "$land/repo" symbolic-ref --short HEAD)" main
+
+land_case primary-dirty
+echo stray >stray.txt
+refute "by number, refuses a worktree with an untracked file" run_primary 7
+expect "by number, names the untracked file of the worktree" said "stray.txt"
+refute "by number, does not merge a dirty worktree" merged
+
+land_case no-worktree
+git -C "$land/repo" worktree remove --force "$wt"
+refute "by number, refuses a branch that no worktree holds" run_primary 7
+expect "says that no worktree holds the branch" said "no worktree holds that branch"
+refute "does not merge a branch without a worktree" merged
+refute "without a number, the primary checkout still refuses" run_primary
+expect "the refusal names the form with a number" said "scripts/agent land <number>"
+
+echo "agent scratch"
+# This section builds its own origin and primary checkout. The stub gh reports each pull
+# request as merged, so `done` runs.
+sc=$tmp/sc
+mkdir -p "$sc/bin"
+printf '%s\n' '#!/bin/sh' 'echo MERGED' >"$sc/bin/gh"
+chmod +x "$sc/bin/gh"
+git init -q --bare "$sc/origin.git"
+git init -q -b main "$sc/repo"
+cd "$sc/repo"
+git config user.name test
+git config user.email test@example.invalid
+mkdir -p scripts
+cp "$root/scripts/agent" scripts/agent
+git add -A
+git commit -q -m "chore: initial commit"
+git remote add origin "$sc/origin.git"
+git push -q -u origin main
+git remote set-head origin main
+export AGENT_SCRATCH_DIR="$sc/scratch"
+scripts/agent start feat/one >"$sc/start.out" 2>&1 || fail "start exits zero"
+one=$(cd "$sc/.worktrees/repo/feat/one" && scripts/agent scratch)
+expect "start creates the scratch directory" test -d "$one"
+expect "start prints the scratch directory" grep -qxF "$one" "$sc/start.out"
+expect "start still prints the worktree last" \
+  test "$(sed -n '$p' "$sc/start.out")" = "cd $(cd "$sc" && pwd -P)/.worktrees/repo/feat/one"
+# The location has no part of the repository, so the directory is outside the repository.
+case $one in
+  "$sc/scratch"/*) pass "the scratch directory is under AGENT_SCRATCH_DIR" ;;
+  *) fail "the scratch directory is under AGENT_SCRATCH_DIR" ;;
+esac
+expect "only the owner can read the scratch directory" \
+  test "$(find "$one" -prune -perm 700 | wc -l | tr -d ' ')" = 1
+echo body >"$one/body.md"
+expect "scratch prints the same directory a second time and keeps its files" \
+  test "$(cd "$sc/.worktrees/repo/feat/one" && scripts/agent scratch) $(cat "$one/body.md")" = "$one body"
+scripts/agent start feat/two >/dev/null 2>&1 || fail "the second start exits zero"
+two=$(cd "$sc/.worktrees/repo/feat/two" && scripts/agent scratch)
+refute "a second branch gets another scratch directory" test "$one" = "$two"
+refute "the default branch has no scratch directory" scripts/agent scratch
+# TMPDIR ends with a slash on some systems.
+expect "the scratch directory is under TMPDIR when AGENT_SCRATCH_DIR is not set" \
+  test "$(cd "$sc/.worktrees/repo/feat/one" && env -u AGENT_SCRATCH_DIR TMPDIR="$sc/t/" scripts/agent scratch |
+    sed 's|/agent-scratch/.*||')" = "$sc/t"
+# A file of an earlier branch with the same name must not reach the new branch.
+three=${one%feat-one}feat-three
+mkdir -p "$three"
+echo "the description of an earlier pull request" >"$three/body.md"
+if scripts/agent start feat/three >"$sc/out" 2>&1; then
+  fail "start refuses a scratch directory that has files of an earlier branch"
+elif grep -q "still has files" "$sc/out"; then
+  pass "start refuses a scratch directory that has files of an earlier branch"
+else
+  fail "start refuses a scratch directory that has files of an earlier branch (the message did not match)"
+fi
+refute "the refused start creates no branch" git show-ref --verify --quiet refs/heads/feat/three
+rm -rf "$three"
+expect "start passes after the directory is removed" scripts/agent start feat/three
+(cd "$sc/.worktrees/repo/feat/one" && PATH="$sc/bin:$PATH" scripts/agent 'done') >"$sc/out" 2>&1 ||
+  fail "done exits zero"
+refute "done removes the scratch directory of its branch" test -e "$one"
+expect "done says that it removes the scratch directory" grep -qF "removing the scratch directory $one" "$sc/out"
+expect "done keeps the scratch directory of another branch" test -d "$two"
+export AGENT_SCRATCH_DIR="$tmp/scratch"
+
+echo "agent pr"
+# This section builds its own origin, primary checkout and stub. The stub keeps one pull
+# request in $GH_STUB_DIR: its number, and the description that the server holds.
+prs=$tmp/prs
+mkdir -p "$prs/bin"
+cat >"$prs/bin/gh" <<'STUB'
+#!/bin/sh
+set -eu
+dir=$GH_STUB_DIR
+printf '%s\n' "$*" >>"$dir/log"
+# Print the argument after --body-file. Print nothing when the flag is absent.
+body_file() {
+  found=''
+  for arg in "$@"; do
+    if [ "$found" = next ]; then
+      printf '%s\n' "$arg"
+      return 0
+    fi
+    [ "$arg" != --body-file ] || found=next
+  done
+}
+# The server keeps the description that it was sent, or another one on request.
+keep() {
+  if [ -n "${GH_STUB_OTHER_BODY:-}" ]; then
+    echo "the description of another pull request" >"$dir/body"
+  elif [ -n "$1" ]; then
+    cp "$1" "$dir/body"
+  else
+    echo "from the commits" >"$dir/body"
+  fi
+}
+case "$1 $2" in
+  "pr view")
+    if [ ! -f "$dir/number" ]; then
+      echo "no pull requests found" >&2
+      exit 1
+    fi
+    case "$*" in
+      *number,state*) cat "$dir/number" ;;
+      *body*) cat "$dir/body" ;;
+    esac
+    ;;
+  "pr create")
+    if [ -f "$dir/number" ]; then
+      echo "a pull request already exists" >&2
+      exit 1
+    fi
+    keep "$(body_file "$@")"
+    echo 7 >"$dir/number"
+    ;;
+  "pr edit")
+    keep "$(body_file "$@")"
+    ;;
+  *)
+    echo "gh stub: unexpected call: $*" >&2
+    exit 1
+    ;;
+esac
+STUB
+chmod +x "$prs/bin/gh"
+git init -q --bare "$prs/origin.git"
+git init -q -b main "$prs/repo"
+cd "$prs/repo"
+git config user.name test
+git config user.email test@example.invalid
+mkdir -p scripts
+cp "$root/scripts/agent" scripts/agent
+printf '%s\n' '#!/bin/sh' 'set -eu' >scripts/task
+chmod +x scripts/task
+git add -A
+git commit -q -m "chore: initial commit"
+git remote add origin "$prs/origin.git"
+git push -q -u origin main
+git remote set-head origin main
+# pr_case <slug> starts feat/<slug> with one commit and an empty stub.
+pr_case() {
+  cd "$prs/repo"
+  scripts/agent start "feat/$1" >/dev/null 2>&1
+  cd "$prs/.worktrees/repo/feat/$1"
+  echo "$1" >"$1.txt"
+  git add -A
+  git commit -q -m "feat: add $1"
+  rm -rf "$prs/gh"
+  mkdir -p "$prs/gh"
+  : >"$prs/gh/log"
+  printf '%s\n' "## Problem" "" "The text of feat/$1." >"$prs/body.md"
+}
+run_pr() { env PATH="$prs/bin:$PATH" GH_STUB_DIR="$prs/gh" "$@" >"$prs/out" 2>&1; }
+pr_said() { grep -q -- "$1" "$prs/out"; }
+pr_logged() { grep -q -- "$1" "$prs/gh/log"; }
+pushed() { git --git-dir="$prs/origin.git" show-ref --verify --quiet "refs/heads/$1"; }
+
+pr_case body
+expect "pr --body-file opens the pull request" run_pr scripts/agent pr --body-file "$prs/body.md"
+expect "the command that opens the pull request carries the description" \
+  pr_logged "^pr create --fill --base main --head feat/body --body-file $prs/body.md\$"
+refute "no later command sets the description" pr_logged "^pr edit"
+expect "the server holds the file" cmp -s "$prs/body.md" "$prs/gh/body"
+expect "prints the first line that the server holds" grep -qx "## Problem" "$prs/out"
+expect "pushes the branch" pushed feat/body
+printf '%s\n' "## Problem, second text" >"$prs/body.md"
+expect "a second run passes" run_pr scripts/agent pr --body-file "$prs/body.md"
+expect "the second run opens no second pull request" test "$(grep -c '^pr create' "$prs/gh/log")" = 1
+expect "the second run replaces the description" pr_logged "^pr edit 7 --body-file $prs/body.md\$"
+expect "the second run prints the new first line" grep -qx "## Problem, second text" "$prs/out"
+expect "a run without a file keeps the description" run_pr scripts/agent pr
+expect "the description is still the second text" grep -qx "## Problem, second text" "$prs/gh/body"
+
+pr_case fill
+expect "pr without a file opens the pull request from the commits" run_pr scripts/agent pr
+expect "the command has no description file" \
+  pr_logged "^pr create --fill --base main --head feat/fill\$"
+expect "prints the first line that the server holds" grep -qx "from the commits" "$prs/out"
+
+pr_case draft
+expect "pr takes --draft and --body-file together" \
+  run_pr scripts/agent pr --body-file "$prs/body.md" --draft
+expect "the command carries both" \
+  pr_logged "^pr create --fill --base main --head feat/draft --draft --body-file $prs/body.md\$"
+
+pr_case other
+refute "pr fails when the server holds another description" \
+  run_pr env GH_STUB_OTHER_BODY=1 scripts/agent pr --body-file "$prs/body.md"
+expect "prints the first line that the server holds" \
+  grep -qx "the description of another pull request" "$prs/out"
+expect "says that the server holds another description" pr_said "the server holds another description"
+
+pr_case refused
+refute "pr refuses a description file that does not exist" \
+  run_pr scripts/agent pr --body-file "$prs/absent.md"
+expect "names the file" pr_said "does not exist: $prs/absent.md"
+: >"$prs/empty.md"
+refute "pr refuses an empty description file" run_pr scripts/agent pr --body-file "$prs/empty.md"
+refute "pr refuses --body-file without a path" run_pr scripts/agent pr --body-file
+refute "pr refuses an argument that it does not know" run_pr scripts/agent pr --bodyfile "$prs/body.md"
+refute "a refused run pushes nothing" pushed feat/refused
+refute "a refused run calls no gh command" test -s "$prs/gh/log"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-workflow: $failures failure(s)" >&2

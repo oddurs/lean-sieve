@@ -12,13 +12,17 @@ usage() {
   cat >&2 <<'USAGE'
 usage: scripts/agent <command>
   doctor               verify tools, auth, hooks and a clean tree
-  start <type>/<slug>  create a branch and its worktree from the default branch
+  start <type>/<slug>  create a branch, its worktree and its scratch directory
+  scratch              print the scratch directory of the current branch
   check                run scripts/task check
   commit <message>     validate the message, then commit
-  pr [--draft]         check, push and open a pull request
+  pr [--draft] [--body-file <path>]
+                       check, push, open a pull request and set its description
   sync                 rebase the current branch onto the default branch
-  land [<number>]      rebase, wait for CI, squash-merge, then do what done does
-  done                 after the merge: remove the worktree and the branch
+  land [<number>]      rebase, wait for CI, squash-merge, then do what done does.
+                       In the primary checkout, <number> names the pull request.
+  done                 after the merge: remove the worktree, the branch and the
+                       scratch directory
   list                 worktrees with their branches and pull request state
 USAGE
   exit 2
@@ -46,6 +50,31 @@ default_branch() {
 
 current_branch() {
   git symbolic-ref --quiet --short HEAD || die "HEAD is detached"
+}
+
+# Print the scratch directory of the branch $1. Each branch has its own directory: two
+# people who shared one directory each posted the description of the other's pull request.
+# The directory is outside the repository, so no command can commit a file of it.
+scratch_dir() {
+  base=${AGENT_SCRATCH_DIR:-${TMPDIR:-/tmp}}
+  # Two checkouts can have the same name, so the path of the primary checkout is in the name.
+  id=$(printf '%s' "$root" | cksum) || die "cksum failed"
+  printf '%s\n' "${base%/}/agent-scratch/$repo-${id%% *}/$(printf '%s' "$1" | tr / -)"
+}
+
+# Create the scratch directory $1 for its owner only. The default location is shared.
+make_scratch() {
+  mkdir -p "$1" || die "cannot create the scratch directory $1." \
+    "Set AGENT_SCRATCH_DIR to a directory that you can write."
+  chmod 700 "$1" || die "cannot set the mode of $1"
+}
+
+# Print the worktree that holds the branch $1. Print nothing when no worktree holds it.
+worktree_of() {
+  worktrees=$(git worktree list --porcelain) || die "git worktree list failed"
+  printf '%s\n' "$worktrees" | awk -v ref="refs/heads/$1" '
+    /^worktree / { path = substr($0, 10) }
+    $1 == "branch" && $2 == ref { print path; exit }'
 }
 
 # Untracked local files exist only in the primary checkout. Link each literal
@@ -105,6 +134,12 @@ cmd_start() {
     die "branch '$branch' already exists"
   fi
   [ ! -e "$wt" ] || die "worktree path already exists: $wt"
+  scratch=$(scratch_dir "$branch")
+  # A file of an earlier branch with this name is not a file of this branch.
+  if [ -d "$scratch" ] && [ -n "$(ls -A "$scratch")" ]; then
+    die "the scratch directory of an earlier branch '$branch' still has files: $scratch." \
+      "Remove the directory, then run start again."
+  fi
   default=$(default_branch)
   say "fetching origin"
   git fetch origin
@@ -112,8 +147,21 @@ cmd_start() {
   mkdir -p "$(dirname "$wt")"
   git worktree add -b "$branch" "$wt" "origin/$default"
   link_local "$wt"
+  make_scratch "$scratch"
+  say "scratch directory of this branch. Write each temporary file there:"
+  printf '%s\n' "$scratch"
   say "ready. Move there with:"
   printf '%s\n' "cd $wt"
+}
+
+cmd_scratch() {
+  branch=$(current_branch)
+  [ "$branch" != "$(default_branch)" ] ||
+    die "the default branch has no scratch directory. Run scratch from the worktree of a branch."
+  scratch=$(scratch_dir "$branch")
+  # A worktree that an older version of this script made has no directory yet.
+  make_scratch "$scratch"
+  printf '%s\n' "$scratch"
 }
 
 cmd_check() {
@@ -139,17 +187,69 @@ cmd_commit() {
 
 cmd_pr() {
   draft=''
-  [ "${1:-}" != "--draft" ] || draft='--draft'
+  body=''
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --draft) draft='--draft' ;;
+      --body-file)
+        [ "$#" -ge 2 ] || die "--body-file needs the path of a file"
+        body=$2
+        shift
+        ;;
+      *) die "pr does not know the argument '$1'. Run 'scripts/agent' for the usage." ;;
+    esac
+    shift
+  done
   branch=$(current_branch)
   default=$(default_branch)
   [ "$branch" != "$default" ] || die "refusing to open a pull request from $default"
+  if [ -n "$body" ]; then
+    [ -f "$body" ] || die "the description file does not exist: $body"
+    [ -s "$body" ] || die "the description file is empty: $body"
+  fi
   cmd_check
   say "pushing $branch"
-  git push -u origin "$branch"
-  say "opening the pull request"
-  # $draft is empty or one flag, so it must split.
-  # shellcheck disable=SC2086
-  gh pr create --fill --base "$default" --head "$branch" $draft
+  git push -u origin "$branch" || die "the push failed, so no pull request was opened"
+  # A second run must not fail because the pull request exists. gh prints nothing for a
+  # branch whose last pull request is closed or merged, and it fails for a branch without one.
+  number=$(gh pr view "$branch" --json number,state \
+    --jq 'select(.state == "OPEN") | .number' 2>/dev/null) || number=''
+  if [ -z "$number" ]; then
+    say "opening the pull request"
+    # The description goes in with the command that opens the pull request, so no moment
+    # exists in which the pull request shows another text.
+    # $draft is empty or one flag, so it must split.
+    # shellcheck disable=SC2086
+    if [ -n "$body" ]; then
+      gh pr create --fill --base "$default" --head "$branch" $draft --body-file "$body" ||
+        die "gh pr create failed. No pull request was opened."
+    else
+      gh pr create --fill --base "$default" --head "$branch" $draft ||
+        die "gh pr create failed. No pull request was opened."
+    fi
+  elif [ -n "$body" ]; then
+    say "pull request #$number is open for $branch. Replacing its description."
+    gh pr edit "$number" --body-file "$body" ||
+      die "gh pr edit failed. The description of pull request #$number did not change."
+  else
+    say "pull request #$number is open for $branch. The push updated it."
+  fi
+  # The server is asked for the text that it holds. The file that was sent proves nothing.
+  held=$(gh pr view "$branch" --json body --jq .body) ||
+    die "cannot read the description of the pull request for $branch"
+  first=$(printf '%s\n' "$held" | sed -n '1p' | tr -d '\r')
+  if [ -z "$held" ]; then
+    say "the server holds an empty description"
+  else
+    say "the description that the server holds starts with:"
+    printf '%s\n' "$first"
+  fi
+  if [ -n "$body" ]; then
+    want=$(sed -n '1p' "$body" | tr -d '\r')
+    [ "$first" = "$want" ] ||
+      die "the server holds another description than $body, which starts with: $want." \
+        "Read the pull request, then run 'scripts/agent pr --body-file $body' again."
+  fi
 }
 
 # Rebase the current branch onto origin/$1. $2 names the command to run after a conflict.
@@ -265,6 +365,11 @@ cleanup() {
   # A squash merge leaves the branch unmerged in git's view, so force the delete.
   say "deleting local branch $branch"
   git branch -D "$branch" || die "cannot delete the branch $branch"
+  scratch=$(scratch_dir "$branch")
+  if [ -d "$scratch" ]; then
+    say "removing the scratch directory $scratch"
+    rm -rf "$scratch" || die "cannot remove the scratch directory $scratch"
+  fi
   git worktree prune || die "git worktree prune failed"
   git fetch --prune origin || die "cannot fetch origin"
   # A merge would change whatever branch the primary checkout holds.
@@ -279,6 +384,22 @@ cleanup() {
 
 cmd_land() {
   default=$(default_branch)
+  # A worktree holds the scripts/agent of its own branch, and an old branch has an old
+  # script. The primary checkout holds the current script, so it can land a branch for
+  # that worktree: the number names the pull request, and its branch names the worktree.
+  if [ "$top" = "$root" ] && [ -n "${1:-}" ]; then
+    read_pr "$1"
+    wt=$(worktree_of "$pr_branch")
+    [ -n "$wt" ] ||
+      die "pull request #$pr_number is for the branch $pr_branch, and no worktree holds that branch." \
+        "Make one with 'git worktree add <path> $pr_branch', then run 'scripts/agent land $1' again."
+    [ "$wt" != "$root" ] ||
+      die "$pr_branch is checked out in the primary checkout. Land needs the branch in a worktree."
+    say "pull request #$pr_number is for the branch $pr_branch. Landing from its worktree:"
+    printf '%s\n' "$wt"
+    cd "$wt" || die "cannot enter $wt"
+    top=$wt
+  fi
   gitdir=$(git rev-parse --absolute-git-dir) || die "cannot find the git directory"
   if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; then
     die "a rebase is in progress. Resolve each conflict, then run 'git add <file>' and" \
@@ -286,7 +407,8 @@ cmd_land() {
   fi
   branch=$(current_branch)
   [ "$branch" != "$default" ] ||
-    die "refusing to land $default. Run land from the worktree of a branch."
+    die "refusing to land $default. Run land from the worktree of a branch," \
+      "or name the pull request here: scripts/agent land <number>."
   # The last step removes the worktree, and the primary checkout cannot be removed.
   [ "$top" != "$root" ] ||
     die "$branch is checked out in the primary checkout. Run land from a worktree."
@@ -410,6 +532,7 @@ shift
 case "$command" in
   doctor) cmd_doctor ;;
   start) cmd_start "$@" ;;
+  scratch) cmd_scratch ;;
   check) cmd_check ;;
   commit) cmd_commit "$@" ;;
   pr) cmd_pr "$@" ;;
