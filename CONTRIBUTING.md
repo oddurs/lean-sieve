@@ -14,23 +14,41 @@ through a merged pull request; a local hook and branch protection both refuse a 
 
 1. Start: `scripts/agent start <type>/<slug>`. The type is one of `feat fix chore docs perf
    refactor test`. The command creates the branch from `origin/main` in
-   `../.worktrees/lean-sieve/<type>/<slug>/` and prints the path.
-2. Work in that directory.
+   `../.worktrees/lean-sieve/<type>/<slug>/` and prints the path. It also creates and prints
+   the scratch directory of the branch.
+2. Work in that directory. Write each temporary file, the pull request description included,
+   in the scratch directory of the branch. `scripts/agent scratch` prints its path.
 3. Check: `scripts/agent check`. This runs `scripts/task check`, the same command that CI runs.
 4. Commit: `scripts/agent commit "<message>"`.
-5. Open the pull request: `scripts/agent pr`. Add `--draft` for a draft.
+5. Open the pull request: `scripts/agent pr --body-file <path>`. The file is the
+   description. The command prints the first line of the description that the server holds,
+   and it fails when that line is not the first line of the file. A second run replaces the
+   description. Add `--draft` for a draft. Without `--body-file`, the commits give the
+   description.
 6. Stay current: `scripts/agent sync` rebases the branch onto `origin/main`.
 7. Merge: `scripts/agent land`. The command refuses a tree with uncommitted changes and a
    pull request whose head is not the local `HEAD`. It rebases the branch when the branch is
    behind `origin/main`, pushes, waits for the CI runs of the head commit, merges by squash,
-   and removes the worktree and the branch. After a stop, correct the cause that the command
-   names and run the command again.
-8. After a merge that `land` did not make: `scripts/agent done` removes the worktree and the
-   branch.
+   and removes the worktree, the branch and the scratch directory. After a stop, correct the
+   cause that the command names and run the command again. A worktree runs the
+   `scripts/agent` of its own branch, and an old branch has an old script. For such a branch,
+   run `scripts/agent land <number>` in the primary checkout, with the number of the pull
+   request. The command then works in the worktree that holds the branch of that pull request.
+8. After a merge that `land` did not make: `scripts/agent done` removes the worktree, the
+   branch and the scratch directory.
 
 Run `commit`, `pr` and `land` each as its own command and read the exit status. Do not chain
 them, and do not send their output through a pipe such as `| tail`: the pipe hides a failure,
 and the next command then runs on a commit that does not exist.
+
+The scratch directory of a branch is `agent-scratch/lean-sieve-<id>/<type>-<slug>/` under
+`TMPDIR`, or under `AGENT_SCRATCH_DIR` when that variable is set. Only its owner can read it.
+One directory for each branch keeps the files of two people apart: two people who shared one
+directory each posted the description of the other's pull request.
+
+The pre-commit hook refuses each commit when it cannot name the default branch of `origin`,
+because a commit on the default branch would then pass. `git remote set-head origin --auto`
+resolves the name. The first commit of a new repository is the one exception.
 
 `land` waits 300 s for the first CI run to appear and 3600 s for the runs to finish. Set
 `AGENT_LAND_REGISTER_TIMEOUT` and `AGENT_LAND_TIMEOUT` to change the two limits, in seconds.
@@ -49,15 +67,17 @@ The body says why the change exists. A commit message does not credit a tool.
 | Command | Effect |
 |---|---|
 | `scripts/task lint` | Checks statement-file imports, then builds with warnings as errors |
-| `scripts/task test` | Runs the audit and the workflow tests |
+| `scripts/task test` | Runs the audit, the check of the audit lines and the workflow tests |
+| `scripts/task audit:lines` | Checks the type and the axioms of each audited proof outside the project |
 | `scripts/task build` | Builds every library |
 | `scripts/task check` | All of the above |
 | `scripts/task kernel` | Replays every declaration through the kernel in a new process |
 | `scripts/task kernel:project` | Replays the declarations of this project and what they depend on |
 | `scripts/task kernel:scope` | Prints the replay that the branch needs: `project` or `none` |
 | `scripts/task compare` | Judges each audited proof against its statement with `lake comparator` |
+| `scripts/task cheats` | Builds each known cheat in a copy of the project and requires that `compare` rejects it |
 
-`check` and the hooks do not run the last four verbs. CI runs them.
+`check` and the hooks do not run the last five verbs. CI runs them.
 
 - `scripts/task kernel` runs `lake check`. The command exports the default targets and their
   imports, Mathlib included, and replays the export. The replay takes about 4 minutes on a
@@ -66,12 +86,27 @@ The body says why the change exists. A commit message does not credit a tool.
   each declaration that they depend on, then replays that export with
   `lake check --from-export`. It takes about 40 seconds. CI runs it on a pull request that
   changes a `.lean` file, `lakefile.toml`, `lake-manifest.json`, `lean-toolchain`, `vendor/`,
-  `scripts/task` or the CI workflow. Another pull request skips the replay.
+  `scripts/task`, `scripts/test-cheats` or the CI workflow. Another pull request skips the replay.
   `scripts/task kernel:scope` applies this rule.
 - `scripts/task compare` writes one theorem without a proof for each `audit` line, in
   `.lake/audit-holes/`, then runs `lake comparator`. The comparator reads exports, so a proof
   file cannot change what it checks. A proof file can change what the `audit` command does:
   `Audit.lean` imports the proofs. CI runs the verb with each replay.
+- `scripts/task audit:lines` reads each line `audit Challenge.<Statement> by <proof>` of
+  `Audit.lean` as text. `scripts/audit-lines.lean` then checks that the proof has the
+  statement as its type and depends on the three permitted axioms only. The program imports
+  no file of the project, so a proof file cannot replace its syntax. It takes about 7 seconds,
+  and `scripts/task test` runs it. It does not run the kernel, and it trusts each `.olean`
+  file, so it passes a declaration that a proof file added with the kernel check off.
+  `compare` rejects that declaration, and `compare` stays the judge.
+- `scripts/task cheats` runs `scripts/test-cheats`. The test copies the project to
+  `.lake/cheats/`, without the dependencies, and writes one change after another into the
+  copy. It first requires that `audit:lines` and `compare` pass on the copy. The first cheat
+  replaces the syntax of the `audit` command. The second cheat adds a theorem with the kernel
+  check off. The `audit` command accepts both, and the test requires that `compare` rejects
+  each with the expected message. The third change is a proof that rests on a new axiom, and
+  `audit:lines` must reject it. The test takes about 2 minutes on a laptop. CI runs it with
+  each replay. A new cheat gets a case in this test in the pull request that reports it.
 
 On Linux the three commands need `bwrap` (package `bubblewrap`). On other systems they run
 without the sandbox, and CI runs the sandboxed commands.

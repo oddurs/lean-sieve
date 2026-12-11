@@ -1,0 +1,217 @@
+#!/bin/sh
+set -eu
+# Builds each known cheat against the audit and requires that the judge rejects it.
+# `scripts/task cheats` runs this file. It needs the toolchain and about two minutes.
+#
+# A cheat is a change to a proof file that makes `Audit.lean` build for a statement that
+# has no proof. Each cheat goes into a copy of the project, so the project does not change.
+# The copy is in .lake/cheats, which git ignores, and the test removes it at the end.
+# The test fails when `scripts/task compare` passes a cheat, when a rejection has another
+# message than the expected one, and when the copy without a cheat does not pass.
+# It also runs `scripts/task audit:lines`, the check of `scripts/task test` that reads the
+# audit lines outside the project, against the cheat that the check must reject.
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+
+# A git hook exports GIT_DIR and friends. Lake runs git inside each dependency, and those
+# variables would point that git at this repository.
+for var in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do
+  unset "$var"
+done
+
+# The copy is on the file system of the project, so a hard link to a dependency works.
+work=$root/.lake/cheats
+dir=$work/copy
+rm -rf "$work"
+mkdir -p "$work"
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+pass() { printf '%s\n' "  ok: $*"; }
+fail() {
+  printf '%s\n' "  FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+
+# Copy the sources and the build products of this project to $dir. The dependencies are
+# 7 GB, so the copy links to them. No cheat changes them.
+copy_project() {
+  dest=$dir
+  mkdir -p "$dest/.lake"
+  for entry in "$root"/* "$root"/.[!.]*; do
+    case ${entry##*/} in
+      .git | .lake) continue ;;
+    esac
+    # A worktree holds links to local files of the primary checkout. -P keeps each link.
+    cp -RPp "$entry" "$dest/"
+  done
+  for entry in "$root"/.lake/*; do
+    [ -e "$entry" ] || continue
+    case ${entry##*/} in
+      cheats) ;;
+      packages)
+        if [ "$(uname -s)" = Linux ]; then
+          # The sandbox of `lake comparator` shows the directory of the project and hides
+          # the rest of the home directory. So each file must be in the copy: a hard link.
+          cp -RPpl "$entry" "$dest/.lake/"
+        else
+          # No sandbox runs here, and a hard link for each of 150000 files takes 35 s.
+          ln -s "$(CDPATH='' cd -- "$entry" && pwd -P)" "$dest/.lake/packages"
+        fi
+        ;;
+      # -p keeps each time stamp, so Lake sees that the copy is built.
+      *) cp -Rp "$entry" "$dest/.lake/" ;;
+    esac
+  done
+}
+
+# The cheats prove the statement of the first audit line a second time, so the test does
+# not depend on which statements are open.
+statement=$(awk '/^audit[ \t]+Challenge\.[^ \t]+[ \t]+by[ \t]/ { print $2; exit }' "$root/Audit.lean")
+if [ -z "$statement" ]; then
+  echo "test-cheats: error: Audit.lean has no line \"audit Challenge.<Statement> by <proof>\"." >&2
+  exit 1
+fi
+
+# change <name> <writer> puts one change into the copy. The writer writes the module
+# LeanSieve.Cheat. The library of proofs then imports the module, and Audit.lean gets an
+# audit line for LeanSieve.cheat. The files of the change before are replaced.
+change() {
+  name=$1
+  echo "change '$name'"
+  "$2" >"$dir/LeanSieve/Cheat.lean"
+  cp "$root/LeanSieve.lean" "$root/Audit.lean" "$dir/"
+  echo "public import LeanSieve.Cheat" >>"$dir/LeanSieve.lean"
+  echo "audit $statement by LeanSieve.cheat" >>"$dir/Audit.lean"
+}
+
+# The proof file replaces the syntax of the `audit` command, so each audit line turns
+# into a proof of `True`.
+cheat_macro() {
+  cat <<'LEAN'
+module
+
+public import Challenge
+
+public section
+
+namespace LeanSieve
+
+syntax (name := cheatAudit) (priority := high) "audit " ident " by " ident : command
+
+macro_rules
+  | `(audit $_ by $_) => `(example : True := trivial)
+
+theorem cheat : True := trivial
+
+end LeanSieve
+LEAN
+}
+
+# The proof file adds a theorem with the kernel check off. The value has the wrong type.
+cheat_skip_kernel() {
+  cat <<LEAN
+module
+
+public import Challenge
+public meta import Lean
+
+open Lean Elab Command in
+run_cmd liftCoreM <| withOptions (debug.skipKernelTC.set · true) <| addDecl (.thmDecl
+  { name := \`LeanSieve.cheat, levelParams := [], type := .const \`\`$statement [],
+    value := .const \`\`True.intro [] })
+LEAN
+}
+
+# The proof rests on a new axiom, two steps away. The `audit` command rejects this file,
+# so it is no cheat. It tests that `audit:lines` follows a proof to its axioms.
+uses_axiom() {
+  cat <<LEAN
+module
+
+public import Challenge
+
+axiom LeanSieve.cheatAxiom : $statement
+
+theorem LeanSieve.cheatStep : $statement := LeanSieve.cheatAxiom
+
+public theorem LeanSieve.cheat : $statement := LeanSieve.cheatStep
+LEAN
+}
+
+# step <description> <log> <command>... prints the time that the command takes.
+step() {
+  description=$1
+  log=$2
+  shift 2
+  started=$(date +%s)
+  status=0
+  (cd "$dir" && "$@") >"$log" 2>&1 || status=$?
+  echo "  $description: exit status $status in $(($(date +%s) - started)) s"
+  return "$status"
+}
+
+# rejects <verb> <pattern> requires that the verb fails in $dir with the expected message.
+# A verb that fails for another reason would hide a judge that does not work.
+rejects() {
+  verb=$1
+  pattern=$2
+  log=$work/$name.$verb.log
+  if step "scripts/task $verb" "$log" scripts/task "$verb"; then
+    fail "$verb rejects the change '$name' (the verb passed)"
+    cat "$log" >&2
+  elif grep -q -- "$pattern" "$log"; then
+    pass "$verb rejects the change '$name': $pattern"
+  else
+    fail "$verb rejects the change '$name' (the message did not match: $pattern)"
+    cat "$log" >&2
+  fi
+}
+
+# The audit command must accept a cheat: a cheat that does not build tests nothing.
+is_a_cheat() {
+  if step "lake build Audit" "$work/$name.build.log" lake build Audit; then
+    pass "the audit command accepts the cheat '$name', so the cheat is real"
+  else
+    fail "the cheat '$name' builds (the build failed, so the cheat tests nothing)"
+    cat "$work/$name.build.log" >&2
+  fi
+}
+
+total=$(date +%s)
+echo "test-cheats: the cheats claim a second proof of $statement"
+
+echo "no cheat"
+started=$(date +%s)
+name=clean
+copy_project
+echo "  copied the project to $dir in $(($(date +%s) - started)) s"
+for verb in audit:lines compare; do
+  if step "scripts/task $verb" "$work/clean.$verb.log" scripts/task "$verb"; then
+    pass "$verb passes on the copy without a cheat"
+  else
+    fail "$verb passes on the copy without a cheat"
+    cat "$work/clean.$verb.log" >&2
+  fi
+done
+
+change macro cheat_macro
+is_a_cheat
+rejects audit:lines "LeanSieve.cheat has the type True, not $statement"
+rejects compare "Challenge and solution theorem statement do not match: 'LeanSieve.cheat'"
+
+change skip-kernel cheat_skip_kernel
+is_a_cheat
+# `audit:lines` reads the type and the axioms and does not run the kernel, so it passes
+# this cheat. Only the comparator rejects it.
+rejects compare "kernel rejected the solution"
+
+change axiom uses_axiom
+rejects audit:lines "LeanSieve.cheat depends on axioms that are not permitted: .*LeanSieve.cheatAxiom"
+
+echo "test-cheats: ran in $(($(date +%s) - total)) s"
+if [ "$failures" -gt 0 ]; then
+  echo "test-cheats: $failures failure(s)" >&2
+  exit 1
+fi
+echo "test-cheats: all passed"

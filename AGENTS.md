@@ -8,6 +8,10 @@ Read [docs/conventions.md](docs/conventions.md) before you change a `.lean` file
 - One unit of work is one worktree, one branch, one pull request. Do not share a checkout
   with another agent.
 - Start with `scripts/agent start <type>/<slug>` and work in the directory it prints.
+- Write each temporary file in the scratch directory that `start` prints, and in no directory
+  that another agent uses. `scripts/agent scratch` prints the path again.
+- Open the pull request with `scripts/agent pr --body-file <path>`. Read the first line of
+  the description that the command prints, and confirm that it is yours.
 - Run `scripts/agent check` before `scripts/agent commit` and `scripts/agent pr`.
 - Merge with `scripts/agent land`. The command rebases, waits for CI on the head commit,
   merges by squash and removes the worktree. Do not merge by hand.

@@ -8,7 +8,7 @@ cd "$root"
 
 usage() {
   echo "usage: scripts/task {fmt|fmt:check|lint|test|build|check}" >&2
-  echo "       scripts/task {kernel|kernel:project|kernel:scope [<base>]|compare}" >&2
+  echo "       scripts/task {audit:lines|kernel|kernel:project|kernel:scope [<base>]|compare|cheats}" >&2
   exit 2
 }
 
@@ -92,11 +92,12 @@ kernel_scope() {
     echo "kernel:scope: error: cannot compare HEAD with $base. Fetch $base, with its history." >&2
     return 1
   fi
-  # A file that the build reads can change a declaration. The task script and the
-  # workflow define the replay, so a change to them must run the replay once.
+  # A file that the build reads can change a declaration. The task script, the test of
+  # the cheats and the workflow define the replay, so a change to them must run the
+  # replay once.
   needed=$(printf '%s\n' "$files" | sed -n -E \
     -e '/\.lean$/p' -e '/^(lakefile\.toml|lake-manifest\.json|lean-toolchain)$/p' \
-    -e '/^vendor\//p' -e '/^(scripts\/task|\.github\/workflows\/ci\.yml)$/p')
+    -e '/^vendor\//p' -e '/^(scripts\/task|scripts\/test-cheats|\.github\/workflows\/ci\.yml)$/p')
   if [ -z "$needed" ]; then
     echo "kernel:scope: no changed file needs the replay" >&2
     echo none
@@ -107,20 +108,41 @@ kernel_scope() {
   fi
 }
 
+# Print "<proof> <statement>" for each audit line of Audit.lean. The pattern is the pattern
+# of scripts/check-blueprint, so each line that lets the plan say "proved" is a line that
+# `audit:lines` and the comparator judge.
+audit_pairs() {
+  pairs=$(awk '/^audit[ \t]+Challenge\.[^ \t]+[ \t]+by[ \t]/ { print $4, $2 }' Audit.lean)
+  if [ -z "$pairs" ]; then
+    echo "$1: error: Audit.lean has no line \"audit Challenge.<Statement> by <proof>\"." >&2
+    return 1
+  fi
+  printf '%s\n' "$pairs"
+}
+
 # The `audit` command runs in a file that imports the proofs, so a proof file can change
-# what the command does. `lake comparator` reads two exports and a list of names, and no
+# what the command does: the cheat `macro` of scripts/test-cheats replaces its syntax.
+# This check reads the audit lines as text and gives them to a program that imports no
+# file of the project. The program reads the type and the axioms of each proof from the
+# `.olean` files. It does not run the kernel, so `compare` stays the judge.
+audit_lines() {
+  pairs=$(audit_pairs audit:lines)
+  echo "audit:lines: checking $(printf '%s\n' "$pairs" | wc -l | tr -d ' ') line(s) of Audit.lean outside the project"
+  lake build Challenge LeanSieve
+  # A Lean name can contain "?" and "*", so the shell must not expand a name as a pattern.
+  set -f
+  # shellcheck disable=SC2046
+  lake env lean --run scripts/audit-lines.lean $(printf '%s\n' "$pairs" | awk '{ print $2, $1 }')
+  set +f
+}
+
+# `lake comparator` reads two exports and a list of names, and no
 # Lean file can change that. It needs each statement as a theorem without a proof, with
 # the name of the proof. This function writes those theorems from the lines of Audit.lean.
 compare() {
   start=$(date +%s)
   dir=.lake/audit-holes
-  # The pattern is the pattern of scripts/check-blueprint, so each line that lets the plan
-  # say "proved" is a line that the comparator judges.
-  pairs=$(awk '/^audit[ \t]+Challenge\.[^ \t]+[ \t]+by[ \t]/ { print $4, $2 }' Audit.lean)
-  if [ -z "$pairs" ]; then
-    echo "compare: error: Audit.lean has no line \"audit Challenge.<Statement> by <proof>\"." >&2
-    return 1
-  fi
+  pairs=$(audit_pairs compare)
   mkdir -p "$dir"
   {
     echo "module"
@@ -177,12 +199,16 @@ case "${1:-}" in
     ;;
   test)
     lake test
+    "$0" audit:lines
     scripts/test-workflow
     ;;
   build)
     lake build
     ;;
-  # The four verbs below are not part of `check`: each takes from 30 seconds to minutes,
+  audit:lines)
+    audit_lines
+    ;;
+  # The five verbs below are not part of `check`: each takes from 30 seconds to minutes,
   # and each hook runs `check`. CI runs them as steps of their own.
   kernel)
     kernel_check
@@ -196,6 +222,9 @@ case "${1:-}" in
     ;;
   compare)
     compare
+    ;;
+  cheats)
+    scripts/test-cheats
     ;;
   check)
     "$0" fmt:check

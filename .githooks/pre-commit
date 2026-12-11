@@ -23,9 +23,16 @@ if branch=$(git symbolic-ref --quiet --short HEAD); then
       exit 1
     fi
     echo "pre-commit: $branch is not the default branch $default"
-  else
+  elif ! git rev-parse --verify --quiet HEAD >/dev/null; then
     # The first commit of a new repository comes before any remote default branch.
-    echo "pre-commit: origin has no default branch, so no branch is protected"
+    echo "pre-commit: the repository has no commit yet, so no branch is protected"
+  else
+    # Without the name, a commit on the default branch would pass. So no commit passes.
+    echo "pre-commit: cannot resolve the default branch of origin, so the commit is refused" >&2
+    echo "pre-commit: run 'git remote set-head origin --auto'" >&2
+    echo "pre-commit: without a network, run 'git remote set-head origin <default branch>'" >&2
+    echo "pre-commit: without a remote, add one first: git remote add origin <url>" >&2
+    exit 1
   fi
 fi
 
