@@ -26,6 +26,9 @@ To trust a result, read its statement in `Challenge/` and run `scripts/task test
 | `TwinPrimeCountBound`: twin primes up to `N` number `O(N / (log N)²)` | `Challenge/TwinPrimes.lean` | Stated, not proved |
 | `BrunTheorem`: the reciprocals of the twin primes have a convergent sum | `Challenge/TwinPrimes.lean` | Stated, not proved |
 
+[docs/blueprint.md](docs/blueprint.md) gives the proof plan for the statements that are not
+yet proved.
+
 The proof of `BrunTitchmarshWithLevel` is Arend Mellendijk's Selberg sieve from the
 [PrimeNumberTheoremAnd](https://github.com/AlexKontorovich/PrimeNumberTheoremAnd) project.
 This repository restates that result against a Mathlib-only statement and audits it.
