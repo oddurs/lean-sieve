@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-# Tests for the commit-msg hook, `scripts/agent start`, the hooks, `scripts/check-blueprint`
-# and `scripts/prior-art`.
+# Tests for the commit-msg hook, `scripts/agent start`, `scripts/agent land`, the hooks,
+# `scripts/check-blueprint` and `scripts/prior-art`.
 # They run against a scratch clone with a bare origin, so they touch no real remote.
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -276,6 +276,320 @@ new_repo "$tmp/empty-remote"
 git remote add origin "$tmp/empty.git"
 expect "pre-commit accepts the first commit with an empty remote" \
   git commit -q -m "chore: initial commit"
+
+echo "agent land"
+# This section builds its own origin, primary checkout and stub, so that it depends on no
+# other section. The stub stands in for gh and keeps one pull request in $GH_STUB_DIR.
+# It reads the head commit from the bare origin, as GitHub does after a push, and it
+# reports CI runs for that commit only.
+land=$tmp/land
+mkdir -p "$land/bin"
+cat >"$land/bin/gh" <<'STUB'
+#!/bin/sh
+set -eu
+dir=$GH_STUB_DIR
+printf '%s\n' "$*" >>"$dir/log"
+head() {
+  if [ -f "$dir/head" ]; then
+    cat "$dir/head"
+  else
+    git --git-dir="$dir/../origin.git" rev-parse "refs/heads/$(cat "$dir/branch")"
+  fi
+}
+case "$1 $2" in
+  "pr view")
+    if [ ! -f "$dir/state" ]; then
+      echo "no pull requests found" >&2
+      exit 1
+    fi
+    printf '%s\n' 7 "$(cat "$dir/state")" "$(head)" "$(cat "$dir/branch")" \
+      https://example.invalid/pull/7
+    ;;
+  "run list")
+    polls=$(($(cat "$dir/polls") + 1))
+    echo "$polls" >"$dir/polls"
+    [ "$4" = "$(head)" ] || exit 0
+    # runs.<n> is the answer to poll n. runs is the answer to each later poll.
+    if [ -f "$dir/runs.$polls" ]; then cat "$dir/runs.$polls"; else cat "$dir/runs"; fi
+    ;;
+  "run view")
+    cat "$dir/jobs"
+    ;;
+  "pr merge")
+    for last in "$@"; do :; done
+    if [ -f "$dir/merge-fails" ] || [ "$last" != "$(head)" ]; then
+      echo "the merge was refused" >&2
+      exit 1
+    fi
+    # GitHub keeps the head commit of a merged pull request and deletes its branch.
+    head >"$dir/head.new"
+    mv "$dir/head.new" "$dir/head"
+    git --git-dir="$dir/../origin.git" update-ref -d "refs/heads/$(cat "$dir/branch")"
+    echo MERGED >"$dir/state"
+    ;;
+  *)
+    echo "gh stub: unexpected call: $*" >&2
+    exit 1
+    ;;
+esac
+STUB
+chmod +x "$land/bin/gh"
+
+git init -q --bare "$land/origin.git"
+git init -q -b main "$land/repo"
+cd "$land/repo"
+git config user.name test
+git config user.email test@example.invalid
+mkdir -p scripts
+cp "$root/scripts/agent" scripts/agent
+cp -R "$root/.githooks" .githooks
+# The pre-push hook runs this stub. The variable makes the hook fail on request.
+cat >scripts/task <<'STUB'
+#!/bin/sh
+set -eu
+[ -z "${TASK_STUB_FAIL:-}" ] || exit 1
+STUB
+chmod +x scripts/task
+echo base >base.txt
+git add -A
+git commit -q -m "chore: initial commit"
+git remote add origin "$land/origin.git"
+git push -q -u origin main
+git remote set-head origin main
+git config core.hooksPath .githooks
+# A second clone moves the default branch, as a merged pull request of another person does.
+git clone -q "$land/origin.git" "$land/other"
+git -C "$land/other" config user.name other
+git -C "$land/other" config user.email other@example.invalid
+# advance_main <file> adds a commit that writes <file> to the default branch of origin.
+advance_main() {
+  git -C "$land/other" checkout -q main
+  git -C "$land/other" pull -q origin main
+  echo "from the default branch" >"$land/other/$1"
+  git -C "$land/other" add -A
+  git -C "$land/other" commit -q -m "chore: change $1"
+  git -C "$land/other" push -q origin main
+}
+passed=$(printf 'completed\tsuccess\t1\thttps://example.invalid/runs/1\tCI')
+running=$(printf 'in_progress\t-\t1\thttps://example.invalid/runs/1\tCI')
+# land_case <slug> starts feat/<slug> with one pushed commit that adds <slug>.txt.
+# The stub then holds an open pull request for the branch with one passed CI run.
+land_case() {
+  cd "$land/repo"
+  scripts/agent start "feat/$1" >/dev/null 2>&1
+  wt=$land/.worktrees/repo/feat/$1
+  cd "$wt"
+  echo "$1" >"$1.txt"
+  git add -A
+  git commit -q -m "feat: add $1" >/dev/null 2>&1
+  git push -q -u origin "feat/$1"
+  rm -rf "$land/gh"
+  mkdir -p "$land/gh"
+  echo OPEN >"$land/gh/state"
+  echo "feat/$1" >"$land/gh/branch"
+  echo 0 >"$land/gh/polls"
+  : >"$land/gh/log"
+  printf '%s\n' "$passed" >"$land/gh/runs"
+}
+# run_land [<name>=<value>...] runs the command in $wt with the stub and without a pause.
+run_land() {
+  (cd "$wt" && env PATH="$land/bin:$PATH" GH_STUB_DIR="$land/gh" AGENT_LAND_INTERVAL=0 "$@" \
+    scripts/agent land) >"$land/out" 2>&1
+}
+merged() { grep -q '^pr merge ' "$land/gh/log"; }
+said() { grep -q -- "$1" "$land/out"; }
+origin_head() { git --git-dir="$land/origin.git" rev-parse "refs/heads/$1"; }
+same() { [ "$1" = "$2" ]; }
+
+land_case dirty
+echo stray >stray.txt
+refute "refuses a tree with an untracked file" run_land
+expect "names the untracked file" said "stray.txt"
+refute "does not merge a dirty tree" merged
+rm stray.txt
+# The failure of 2026-12-11: the hook rejected a commit, and the next commands still ran.
+echo more >>dirty.txt
+refute "the commit-msg hook rejects a subject without a type" git commit -q -am "add more"
+git push -q origin feat/dirty
+refute "refuses when a rejected commit left its change in the tree" run_land
+expect "names the file of the rejected commit" said "dirty.txt"
+refute "does not merge without the rejected commit" merged
+if (cd "$wt" && scripts/agent commit "add more") >"$land/out" 2>&1; then
+  fail "commit rejects a subject without a type"
+else
+  pass "commit rejects a subject without a type"
+fi
+expect "the rejection lists the permitted types" \
+  said "permitted types: feat fix chore docs perf refactor test"
+expect "the rejection says that nothing was committed" said "nothing was committed"
+
+wt=$land/repo
+refute "refuses on the default branch" run_land
+expect "says that the branch is the default branch" said "refusing to land main"
+
+land_case nopr
+rm "$land/gh/state"
+refute "refuses when no pull request exists" run_land
+expect "names the command that opens a pull request" said "scripts/agent pr"
+refute "does not merge without a pull request" merged
+echo CLOSED >"$land/gh/state"
+refute "refuses a closed pull request" run_land
+echo OPEN >"$land/gh/state"
+echo feat/elsewhere >"$land/gh/branch"
+refute "refuses a pull request of another branch" run_land
+refute "does not merge a closed or foreign pull request" merged
+
+land_case unpushed
+remote_id=$(git rev-parse HEAD)
+echo more >>unpushed.txt
+git commit -q -am "feat: extend unpushed" >/dev/null 2>&1
+local_id=$(git rev-parse HEAD)
+refute "refuses when local HEAD has a commit that the remote branch lacks" run_land
+expect "prints the local commit id" said "$local_id"
+expect "prints the remote commit id" said "$remote_id"
+refute "does not merge without the local commit" merged
+
+land_case remote-ahead
+local_id=$(git rev-parse HEAD)
+git -C "$land/other" fetch -q origin
+git -C "$land/other" checkout -q -b feat/remote-ahead origin/feat/remote-ahead
+echo theirs >>"$land/other/remote-ahead.txt"
+git -C "$land/other" commit -q -am "feat: extend remote-ahead"
+git -C "$land/other" push -q origin feat/remote-ahead
+remote_id=$(origin_head feat/remote-ahead)
+# The default branch moves too, so a careless run would rebase and force the push.
+advance_main remote-ahead-main.txt
+refute "refuses when the remote branch has a commit that local HEAD lacks" run_land
+expect "prints the local commit id" said "$local_id"
+expect "prints the remote commit id" said "$remote_id"
+refute "does not merge without the remote commit" merged
+expect "does not replace the remote commit" same "$(origin_head feat/remote-ahead)" "$remote_id"
+
+land_case stale-pr
+local_id=$(git rev-parse HEAD)
+echo 0123456789012345678901234567890123456789 >"$land/gh/head"
+refute "refuses when the pull request head differs from local HEAD" run_land
+expect "prints the local commit id" said "$local_id"
+expect "prints the pull request commit id" said "0123456789012345678901234567890123456789"
+refute "does not merge a pull request with another head" merged
+
+land_case waits
+local_id=$(git rev-parse HEAD)
+: >"$land/gh/runs.1"
+printf '%s\n' "$running" >"$land/gh/runs.2"
+expect "lands when the first answer has no run and the second has an unfinished run" run_land
+expect "says that no run is reported yet" said "no CI run is reported yet"
+expect "says that a run is not finished" said "1 of 1 CI run(s) not finished"
+expect "asks three times" same "$(cat "$land/gh/polls")" 3
+expect "asks for the runs of local HEAD" grep -q "^run list --commit $local_id " "$land/gh/log"
+expect "merges after the last answer, not before" \
+  awk '/^run list/ { r = NR } /^pr merge/ { m = NR } END { exit !(r > 0 && m > r) }' "$land/gh/log"
+expect "merges by squash and names the commit that CI passed" \
+  grep -qx "pr merge 7 --squash --match-head-commit $local_id" "$land/gh/log"
+refute "does not use --admin" grep -q -- "--admin" "$land/gh/log"
+
+land_case failed
+printf 'completed\tfailure\t1\thttps://example.invalid/runs/1\tCI\n' >"$land/gh/runs"
+echo "agent: the check build ended with failure: https://example.invalid/job/9" >"$land/gh/jobs"
+refute "stops on a failed run" run_land
+expect "names the failed check" said "the check build ended with failure"
+expect "prints the address of the failed check" said "https://example.invalid/job/9"
+refute "does not merge after a failed run" merged
+printf '%s\n' "$running" 'completed	cancelled	2	https://example.invalid/runs/2	Docs' \
+  >"$land/gh/runs"
+refute "stops on a cancelled run while another run is not finished" run_land
+expect "names the cancelled run" said "the run 'Docs' ended with 'cancelled'"
+refute "does not merge after a cancelled run" merged
+printf '%s\n' "$passed" >"$land/gh/runs"
+expect "lands on the next run after CI passes" run_land
+
+land_case timeout
+: >"$land/gh/runs"
+refute "stops when no run is reported before the timeout" run_land AGENT_LAND_REGISTER_TIMEOUT=0
+expect "names the variable that sets the first timeout" said "AGENT_LAND_REGISTER_TIMEOUT"
+printf '%s\n' "$running" >"$land/gh/runs"
+refute "stops when a run does not finish before the timeout" run_land AGENT_LAND_TIMEOUT=0
+expect "names the variable that sets the second timeout" said "AGENT_LAND_TIMEOUT to wait longer"
+refute "refuses a timeout that is not a number" run_land AGENT_LAND_TIMEOUT=soon
+refute "does not merge after a timeout" merged
+
+land_case behind
+old_id=$(git rev-parse HEAD)
+advance_main behind-main.txt
+expect "lands a branch that is behind the default branch" run_land
+# The landing removed the directory that this shell was in.
+cd "$land"
+new_id=$(cat "$land/gh/head")
+refute "pushes a new commit" same "$new_id" "$old_id"
+expect "the pushed commit holds the default branch" \
+  git --git-dir="$land/origin.git" merge-base --is-ancestor main "$new_id"
+expect "asks for the runs of the pushed commit" grep -q "^run list --commit $new_id " "$land/gh/log"
+refute "does not ask for the runs of the replaced commit" \
+  grep -q "^run list --commit $old_id " "$land/gh/log"
+expect "merges the pushed commit" grep -q "^pr merge .*--match-head-commit $new_id\$" "$land/gh/log"
+
+land_case hook
+old_id=$(git rev-parse HEAD)
+advance_main hook-main.txt
+refute "stops when the pre-push hook fails" run_land TASK_STUB_FAIL=1
+expect "says that the push failed" said "the push failed"
+expect "leaves the remote branch as it was" same "$(origin_head feat/hook)" "$old_id"
+refute "does not merge after a failed push" merged
+expect "lands on the next run after the hook passes" run_land
+
+land_case conflict
+old_id=$(git rev-parse HEAD)
+advance_main conflict.txt
+refute "stops on a rebase conflict" run_land
+expect "says how to continue" said "git rebase --continue"
+expect "leaves the rebase for the person" test -d "$(git rev-parse --absolute-git-dir)/rebase-merge"
+expect "leaves the remote branch as it was" same "$(origin_head feat/conflict)" "$old_id"
+refute "refuses to run while the rebase is in progress" run_land
+expect "says that a rebase is in progress" said "a rebase is in progress"
+refute "does not merge during a conflict" merged
+echo resolved >conflict.txt
+git add conflict.txt
+git -c core.editor=true rebase --continue >/dev/null 2>&1 || fail "the rebase continues"
+expect "lands on the next run after the conflict is resolved" run_land
+cd "$land"
+expect "merges the resolved commit" same "$(git --git-dir="$land/origin.git" show \
+  "$(cat "$land/gh/head"):conflict.txt")" resolved
+
+land_case clean
+expect "lands a clean branch with a passed run" run_land
+expect "merges" merged
+refute "removes the worktree" test -e "$wt"
+refute "deletes the branch" git -C "$land/repo" show-ref --verify --quiet refs/heads/feat/clean
+expect "prints the path of the primary checkout last" \
+  same "$(sed -n '$p' "$land/out")" "$(cd "$land/repo" && pwd -P)"
+expect "prints each step" said "waiting for the CI runs of"
+wt=$land/repo
+refute "a second run from the primary checkout fails" run_land
+expect "the second run does not merge again" same "$(grep -c '^pr merge ' "$land/gh/log")" 1
+
+land_case merge-fails
+: >"$land/gh/merge-fails"
+refute "stops when the merge command fails" run_land
+expect "keeps the worktree after a failed merge" test -d "$wt"
+expect "keeps the branch after a failed merge" \
+  git -C "$land/repo" show-ref --verify --quiet refs/heads/feat/merge-fails
+
+# The merge passed and the removal did not run: the next run must finish the work.
+land_case merged
+echo MERGED >"$land/gh/state"
+expect "finishes when the pull request is already merged" run_land
+expect "says that the pull request is already merged" said "already merged"
+refute "does not merge a second time" merged
+refute "removes the worktree of the merged branch" test -e "$wt"
+
+land_case merged-extra
+origin_head feat/merged-extra >"$land/gh/head"
+echo MERGED >"$land/gh/state"
+echo more >>merged-extra.txt
+git commit -q -am "feat: extend merged-extra" >/dev/null 2>&1
+refute "refuses to remove a merged branch that has a later local commit" run_land
+expect "prints the later commit id" said "$(git rev-parse HEAD)"
+expect "keeps the worktree that holds the later commit" test -d "$wt"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-workflow: $failures failure(s)" >&2

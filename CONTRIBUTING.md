@@ -20,7 +20,20 @@ through a merged pull request; a local hook and branch protection both refuse a 
 4. Commit: `scripts/agent commit "<message>"`.
 5. Open the pull request: `scripts/agent pr`. Add `--draft` for a draft.
 6. Stay current: `scripts/agent sync` rebases the branch onto `origin/main`.
-7. After the merge: `scripts/agent done` removes the worktree and the branch.
+7. Merge: `scripts/agent land`. The command refuses a tree with uncommitted changes and a
+   pull request whose head is not the local `HEAD`. It rebases the branch when the branch is
+   behind `origin/main`, pushes, waits for the CI runs of the head commit, merges by squash,
+   and removes the worktree and the branch. After a stop, correct the cause that the command
+   names and run the command again.
+8. After a merge that `land` did not make: `scripts/agent done` removes the worktree and the
+   branch.
+
+Run `commit`, `pr` and `land` each as its own command and read the exit status. Do not chain
+them, and do not send their output through a pipe such as `| tail`: the pipe hides a failure,
+and the next command then runs on a commit that does not exist.
+
+`land` waits 300 s for the first CI run to appear and 3600 s for the runs to finish. Set
+`AGENT_LAND_REGISTER_TIMEOUT` and `AGENT_LAND_TIMEOUT` to change the two limits, in seconds.
 
 Pull requests are squash-merged. A solo maintainer cannot approve their own pull request,
 so the required number of approvals is 0. The required status check is `required`.

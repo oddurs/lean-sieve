@@ -9,7 +9,11 @@ Read [docs/conventions.md](docs/conventions.md) before you change a `.lean` file
   with another agent.
 - Start with `scripts/agent start <type>/<slug>` and work in the directory it prints.
 - Run `scripts/agent check` before `scripts/agent commit` and `scripts/agent pr`.
-- After the merge, run `scripts/agent done`.
+- Merge with `scripts/agent land`. The command rebases, waits for CI on the head commit,
+  merges by squash and removes the worktree. Do not merge by hand.
+- Run each of `commit`, `pr` and `land` as its own command, and read its exit status. Do not
+  chain them or send their output through a pipe: a pipe hides a failure.
+- After a merge that `land` did not make, run `scripts/agent done`.
 - Use Conventional Commits. The body says why.
 
 ## The one interface

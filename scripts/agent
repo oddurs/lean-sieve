@@ -17,6 +17,7 @@ usage: scripts/agent <command>
   commit <message>     validate the message, then commit
   pr [--draft]         check, push and open a pull request
   sync                 rebase the current branch onto the default branch
+  land [<number>]      rebase, wait for CI, squash-merge, then do what done does
   done                 after the merge: remove the worktree and the branch
   list                 worktrees with their branches and pull request state
 USAGE
@@ -28,8 +29,10 @@ common=$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd)
 # The primary checkout owns the shared git directory.
 root=$(dirname "$common")
 repo=$(basename "$root")
-branch_pattern='^(feat|fix|chore|docs|perf|refactor|test)/[a-z0-9][a-z0-9._-]*$'
-commit_pattern='^(feat|fix|chore|docs|perf|refactor|test)(\([a-z0-9._/-]+\))?!?: [^ ].*[^.]$'
+types='feat fix chore docs perf refactor test'
+type_pattern=$(printf '%s\n' "$types" | sed 's/ /|/g')
+branch_pattern="^($type_pattern)/[a-z0-9][a-z0-9._-]*\$"
+commit_pattern="^($type_pattern)(\\([a-z0-9._/-]+\\))?!?: [^ ].*[^.]\$"
 
 default_branch() {
   if ! ref=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
@@ -121,11 +124,17 @@ cmd_commit() {
   msg=${1:-}
   [ -n "$msg" ] || die "commit needs a message"
   subject=$(printf '%s\n' "$msg" | sed -n '1p')
-  printf '%s\n' "$subject" | grep -qE "$commit_pattern" ||
-    die "subject is not a Conventional Commit: $subject"
+  if ! printf '%s\n' "$subject" | grep -qE "$commit_pattern"; then
+    printf '%s\n' "agent: error: subject is not a Conventional Commit: $subject" \
+      "agent: expected: <type>(<scope>)!: <subject>, with no trailing period" \
+      "agent: permitted types: $types" \
+      "agent: nothing was committed" >&2
+    exit 1
+  fi
   [ "$(current_branch)" != "$(default_branch)" ] ||
     die "refusing to commit on the default branch"
-  git commit -m "$msg"
+  # A caller that reads only the last line of the output must still see the failure.
+  git commit -m "$msg" || die "git commit failed. Nothing was committed."
 }
 
 cmd_pr() {
@@ -143,11 +152,237 @@ cmd_pr() {
   gh pr create --fill --base "$default" --head "$branch" $draft
 }
 
+# Rebase the current branch onto origin/$1. $2 names the command to run after a conflict.
+rebase_onto() {
+  git rebase "origin/$1" ||
+    die "the rebase onto origin/$1 stopped. Resolve each conflict, then run" \
+      "'git add <file>' and 'git rebase --continue'. Then run '$2'." \
+      "To return to the state before the rebase, run 'git rebase --abort'."
+}
+
 cmd_sync() {
   default=$(default_branch)
   say "rebasing $(current_branch) onto origin/$default"
-  git fetch origin
-  git rebase "origin/$default"
+  git fetch origin || die "cannot fetch origin"
+  rebase_onto "$default" "git push --force-with-lease"
+}
+
+# A variable must hold a count of seconds before the arithmetic uses it.
+seconds() {
+  case $2 in
+    '' | *[!0-9]*) die "$1 must be a whole number of seconds, not '$2'" ;;
+  esac
+  printf '%s\n' "$2"
+}
+
+# Read the pull request $1 into pr_number, pr_state, pr_head, pr_branch and pr_url.
+read_pr() {
+  # gh prints its own reason on stderr. The exit status is the only signal used here.
+  pr=$(gh pr view "$1" --json number,state,headRefOid,headRefName,url \
+    --jq '.number, .state, .headRefOid, .headRefName, .url') ||
+    die "cannot read a pull request for '$1'. Open one with 'scripts/agent pr'."
+  {
+    read -r pr_number && read -r pr_state && read -r pr_head &&
+      read -r pr_branch && read -r pr_url
+  } <<PR || die "gh pr view gave an unexpected answer for '$1'"
+$pr
+PR
+}
+
+# Wait until each workflow run of the commit $1 has finished with success.
+# The runs are read by commit id, so a run of an older push cannot satisfy the wait.
+wait_for_ci() {
+  sha=$1
+  interval=$(seconds AGENT_LAND_INTERVAL "${AGENT_LAND_INTERVAL:-15}")
+  register=$(seconds AGENT_LAND_REGISTER_TIMEOUT "${AGENT_LAND_REGISTER_TIMEOUT:-300}")
+  finish=$(seconds AGENT_LAND_TIMEOUT "${AGENT_LAND_TIMEOUT:-3600}")
+  tab=$(printf '\t')
+  started=$(date +%s)
+  seen=''
+  say "waiting for the CI runs of $sha"
+  while :; do
+    # The name is the last field because it can contain a space.
+    runs=$(gh run list --commit "$sha" --json status,conclusion,databaseId,url,workflowName \
+      --jq '.[] | [.status, (if .conclusion == "" then "-" else .conclusion end),
+        (.databaseId | tostring), .url, .workflowName] | @tsv') ||
+      die "cannot list the CI runs of $sha. Run 'scripts/agent land' again."
+    total=0
+    pending=0
+    while IFS=$tab read -r status conclusion id url name; do
+      [ -n "$status" ] || continue
+      total=$((total + 1))
+      if [ "$status" != completed ]; then
+        pending=$((pending + 1))
+        continue
+      fi
+      case $conclusion in
+        success | skipped | neutral) ;;
+        *)
+          say "the run '$name' ended with '$conclusion': $url"
+          # The jobs name the check that failed. The run alone is enough to stop.
+          gh run view "$id" --json jobs --jq '.jobs[] |
+            select(.conclusion != "success" and .conclusion != "skipped") |
+            "agent: the check " + .name + " ended with " + .conclusion + ": " + .url' ||
+            say "cannot list the jobs of the run $id"
+          die "CI did not pass for $sha, so nothing was merged." \
+            "Push a fix, or start the run again, then run 'scripts/agent land' again."
+          ;;
+      esac
+    done <<RUNS
+$runs
+RUNS
+    waited=$(($(date +%s) - started))
+    if [ "$total" -eq 0 ]; then
+      # GitHub registers a run some seconds after the push. No run is not a pass.
+      [ "$waited" -lt "$register" ] ||
+        die "no CI run was reported for $sha in $register s, so nothing was merged." \
+          "Set AGENT_LAND_REGISTER_TIMEOUT to wait longer."
+      say "no CI run is reported yet for $sha. Waiting."
+    elif [ "$pending" -eq 0 ]; then
+      say "$total CI run(s) of $sha passed"
+      return 0
+    else
+      [ "$waited" -lt "$finish" ] ||
+        die "$pending CI run(s) of $sha did not finish in $finish s, so nothing was merged." \
+          "Set AGENT_LAND_TIMEOUT to wait longer."
+      # One line for each change of the counts, not one line for each poll.
+      [ "$seen" = "$pending/$total" ] || say "$pending of $total CI run(s) not finished. Waiting."
+      seen=$pending/$total
+    fi
+    sleep "$interval"
+  done
+}
+
+# Remove the worktree and the branch $1 after the merge. Leave the shell in the primary checkout.
+cleanup() {
+  branch=$1
+  default=$2
+  wt=$top
+  [ "$wt" != "$root" ] || die "the branch is checked out in the primary checkout"
+  say "removing worktree $wt"
+  cd "$root" || die "cannot enter $root"
+  git worktree remove "$wt" || die "cannot remove the worktree $wt"
+  # A squash merge leaves the branch unmerged in git's view, so force the delete.
+  say "deleting local branch $branch"
+  git branch -D "$branch" || die "cannot delete the branch $branch"
+  git worktree prune || die "git worktree prune failed"
+  git fetch --prune origin || die "cannot fetch origin"
+  # A merge would change whatever branch the primary checkout holds.
+  if [ "$(git -C "$root" symbolic-ref --quiet --short HEAD)" = "$default" ]; then
+    say "updating $default in the primary checkout"
+    git -C "$root" merge --ff-only "origin/$default" ||
+      die "cannot fast-forward $default in $root"
+  else
+    say "the primary checkout is not on $default, so $default was not updated there"
+  fi
+}
+
+cmd_land() {
+  default=$(default_branch)
+  gitdir=$(git rev-parse --absolute-git-dir) || die "cannot find the git directory"
+  if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; then
+    die "a rebase is in progress. Resolve each conflict, then run 'git add <file>' and" \
+      "'git rebase --continue'. Then run 'scripts/agent land' again."
+  fi
+  branch=$(current_branch)
+  [ "$branch" != "$default" ] ||
+    die "refusing to land $default. Run land from the worktree of a branch."
+  # The last step removes the worktree, and the primary checkout cannot be removed.
+  [ "$top" != "$root" ] ||
+    die "$branch is checked out in the primary checkout. Run land from a worktree."
+  changes=$(git status --porcelain) || die "git status failed"
+  if [ -n "$changes" ]; then
+    printf '%s\n' "$changes" >&2
+    die "the tree has changes that no commit holds, so the pull request lacks them." \
+      "Commit or remove each path above, then run 'scripts/agent land' again."
+  fi
+
+  read_pr "${1:-$branch}"
+  [ "$pr_branch" = "$branch" ] ||
+    die "pull request #$pr_number is for the branch $pr_branch, not for $branch"
+  say "pull request #$pr_number is $pr_state: $pr_url"
+  head=$(git rev-parse HEAD) || die "cannot read HEAD"
+  if [ "$pr_state" = MERGED ]; then
+    # The delete of the branch must not lose a commit that the merge did not take.
+    [ "$pr_head" = "$head" ] ||
+      die "pull request #$pr_number is already merged at $pr_head, but local HEAD is $head." \
+        "The merge does not hold the local commits. Move them to a new branch."
+    say "pull request #$pr_number is already merged"
+    cleanup "$branch" "$default"
+    say "landed. The primary checkout is:"
+    printf '%s\n' "$root"
+    return 0
+  fi
+  [ "$pr_state" = OPEN ] || die "pull request #$pr_number is $pr_state, not OPEN"
+
+  say "fetching origin"
+  git fetch origin || die "cannot fetch origin"
+  remote=$(git rev-parse --verify --quiet "refs/remotes/origin/$branch") ||
+    die "origin has no branch $branch. Run 'scripts/agent pr'."
+  # A rebase that stopped on a conflict leaves HEAD different from the remote branch.
+  # This key holds the remote commit that the rebase replaces, so the next run can push.
+  key=branch.$branch.land-replaces
+  replaces=$(git config --default '' "$key") || die "cannot read git config $key"
+  if [ "$head" != "$remote" ] && [ "$replaces" != "$remote" ]; then
+    die "local HEAD and origin/$branch differ, so the pull request does not hold this tree." \
+      "local HEAD: $head. origin/$branch: $remote." \
+      "Push the local commits, or reset to the remote branch. Then run 'scripts/agent land' again."
+  fi
+  if ! git merge-base --is-ancestor "origin/$default" HEAD; then
+    say "$branch is behind origin/$default. Rebasing."
+    git config "$key" "$remote" || die "cannot write git config $key"
+    rebase_onto "$default" "scripts/agent land"
+    head=$(git rev-parse HEAD) || die "cannot read HEAD"
+  fi
+  pushed=no
+  if [ "$head" != "$remote" ]; then
+    say "pushing $head to origin/$branch"
+    # The lease names the commit that this run read, so a push by another person
+    # stops the landing.
+    git push --force-with-lease="$branch:$remote" origin "$branch" ||
+      die "the push failed, so nothing was merged." \
+        "Fix what the output above names, then run 'scripts/agent land' again."
+    pushed=yes
+  fi
+  if git config --get "$key" >/dev/null; then
+    git config --unset "$key" || die "cannot remove git config $key"
+  fi
+
+  # GitHub updates the pull request some seconds after a push.
+  register=$(seconds AGENT_LAND_REGISTER_TIMEOUT "${AGENT_LAND_REGISTER_TIMEOUT:-300}")
+  interval=$(seconds AGENT_LAND_INTERVAL "${AGENT_LAND_INTERVAL:-15}")
+  started=$(date +%s)
+  while :; do
+    read_pr "$pr_number"
+    [ "$pr_head" != "$head" ] || break
+    [ "$pushed" = yes ] && [ "$(($(date +%s) - started))" -lt "$register" ] ||
+      die "the pull request head and local HEAD differ, so nothing was merged." \
+        "pull request head: $pr_head. local HEAD: $head."
+    say "the pull request does not show $head yet. Waiting."
+    sleep "$interval"
+  done
+  say "pull request #$pr_number is at local HEAD $head"
+
+  wait_for_ci "$head"
+
+  read_pr "$pr_number"
+  now=$(git rev-parse HEAD) || die "cannot read HEAD"
+  [ "$pr_state" = OPEN ] || die "pull request #$pr_number is $pr_state, not OPEN"
+  [ "$pr_head" = "$head" ] && [ "$now" = "$head" ] ||
+    die "the head changed during the wait, so nothing was merged." \
+      "pull request head: $pr_head. local HEAD: $now. CI passed for: $head."
+  say "merging pull request #$pr_number by squash at $head"
+  # GitHub refuses the merge when the head is no longer the commit that CI passed.
+  gh pr merge "$pr_number" --squash --match-head-commit "$head" ||
+    die "the merge of pull request #$pr_number failed. Nothing was removed."
+  read_pr "$pr_number"
+  [ "$pr_state" = MERGED ] ||
+    die "pull request #$pr_number is $pr_state after the merge command, not MERGED." \
+      "Nothing was removed. Read $pr_url, then run 'scripts/agent land' again."
+  say "pull request #$pr_number is MERGED"
+  cleanup "$branch" "$default"
+  say "landed. The primary checkout is:"
+  printf '%s\n' "$root"
 }
 
 cmd_done() {
@@ -157,18 +392,7 @@ cmd_done() {
   state=$(gh pr view "$branch" --json state --jq .state 2>/dev/null) ||
     die "no pull request found for $branch"
   [ "$state" = "MERGED" ] || die "the pull request for $branch is $state, not MERGED"
-  wt=$top
-  [ "$wt" != "$root" ] || die "the branch is checked out in the primary checkout"
-  say "removing worktree $wt"
-  cd "$root"
-  git worktree remove "$wt"
-  # A squash merge leaves the branch unmerged in git's view, so force the delete.
-  say "deleting local branch $branch"
-  git branch -D "$branch"
-  git worktree prune
-  git fetch --prune origin
-  say "updating $default in the primary checkout"
-  git -C "$root" merge --ff-only "origin/$default"
+  cleanup "$branch" "$default"
   say "done. You are no longer in a valid directory: cd $root"
 }
 
@@ -190,6 +414,7 @@ case "$command" in
   commit) cmd_commit "$@" ;;
   pr) cmd_pr "$@" ;;
   sync) cmd_sync ;;
+  land) cmd_land "$@" ;;
   done) cmd_done ;;
   list) cmd_list ;;
   *) usage ;;
