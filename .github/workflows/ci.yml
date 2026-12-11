@@ -5,8 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# A new commit of a pull request replaces the run of the commit before it. Each push to the
+# default branch keeps its own run, because that run is the only full replay of the commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -17,19 +19,53 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # `scripts/task kernel:scope` compares the branch with its base.
+          fetch-depth: 0
+      # A pull request that changes no input of the build skips the replay. A push to the
+      # default branch gets the full replay, with all of Mathlib. The steps below are
+      # skipped by scope, and the job is never skipped, so `required` sees each failure.
+      - name: Choose the replay
+        id: replay
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            scope=$(scripts/task kernel:scope "origin/$BASE")
+          else
+            scope=full
+          fi
+          # An unknown word would skip each replay step.
+          case "$scope" in
+            none | project | full) ;;
+            *)
+              echo "error: the scope is \"$scope\". It must be none, project or full." >&2
+              exit 1
+              ;;
+          esac
+          echo "scope=$scope" >>"$GITHUB_OUTPUT"
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           auto-config: false
           use-mathlib-cache: true
-      # `scripts/task kernel` runs the project in a bwrap sandbox. bwrap needs user
+      - run: scripts/task check
+      # `lake check` and `lake comparator` run in a bwrap sandbox. bwrap needs user
       # namespaces, and the Ubuntu image denies them to a program without a profile.
-      - name: Install the sandbox for the kernel check
+      - name: Install the sandbox for the replay
+        if: steps.replay.outputs.scope != 'none'
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: scripts/task check
-      - run: scripts/task kernel
+      - name: Judge each audited proof against its statement
+        if: steps.replay.outputs.scope != 'none'
+        run: scripts/task compare
+      - name: Replay the project and what it depends on
+        if: steps.replay.outputs.scope == 'project'
+        run: scripts/task kernel:project
+      - name: Replay each declaration, Mathlib included
+        if: steps.replay.outputs.scope == 'full'
+        run: scripts/task kernel
 
   required:
     if: always()

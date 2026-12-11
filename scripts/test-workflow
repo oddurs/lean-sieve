@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 # Tests for the commit-msg hook, `scripts/agent start`, `scripts/agent land`, the hooks,
-# `scripts/check-blueprint` and `scripts/prior-art`.
+# `scripts/check-blueprint`, `scripts/prior-art` and the verbs `kernel:scope` and `compare`
+# of `scripts/task`.
 # They run against a scratch clone with a bare origin, so they touch no real remote.
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -110,6 +111,21 @@ rejects "rejects a need that is not an id" 'A3 needs "Mertens"' \
   "$(swap 's/| A2 | A later/| A2, Mertens | A later/')" "$good_audit"
 rejects "rejects a plan without a node" "the file has no node" "$plan_header" ""
 refute "fails when the directory has no plan" "$check" "$tmp"
+# A statement is a `def <Name> : Prop` with no binder. Each one needs a node.
+plan_case orphan "$good_plan" "$good_audit"
+printf '%s\n' "def Orphan : Prop :=" "  True" >>"$tmp/plan/orphan/Challenge/Basic.lean"
+if "$check" "$tmp/plan/orphan" >"$tmp/plan/out" 2>&1; then
+  fail "rejects a statement that no node names (the check passed)"
+elif grep -q "Basic.lean:5: the statement Orphan has no node" "$tmp/plan/out"; then
+  pass "rejects a statement that no node names"
+else
+  fail "rejects a statement that no node names (the message did not match)"
+fi
+plan_case helper "$good_plan" "$good_audit"
+printf '%s\n' "def IsHelper (n : Nat) : Prop := n = 0" "def helperCount (n : Nat) : Nat := n" \
+  "instance : DecidablePred IsHelper := fun _ => inferInstanceAs (Decidable (_ = _))" \
+  "def IsImplicit {n : Nat} : Prop := n = 0" >>"$tmp/plan/helper/Challenge/Basic.lean"
+expect "accepts a helper definition without a node" "$check" "$tmp/plan/helper"
 
 echo "prior-art"
 # A stub stands in for gh, so the test needs no login and no network.
@@ -150,6 +166,85 @@ elif grep -q "gh is not installed" "$tmp/nogh.out"; then
 else
   fail "fails when gh is not installed (the message did not match)"
 fi
+
+echo "task kernel:scope"
+# A scratch repository with the real task script. Each test changes files on a branch.
+scope_repo=$tmp/scope
+git init -q -b main "$scope_repo"
+git -C "$scope_repo" config user.name test
+git -C "$scope_repo" config user.email test@example.invalid
+mkdir -p "$scope_repo/scripts"
+cp "$root/scripts/task" "$scope_repo/scripts/task"
+git -C "$scope_repo" add -A
+git -C "$scope_repo" commit -q -m "chore: initial commit"
+# scope_is <scope> <path>... succeeds when a change to the paths needs that replay.
+scope_is() {
+  want=$1
+  shift
+  git -C "$scope_repo" checkout -q -B change main
+  for path in "$@"; do
+    mkdir -p "$(dirname "$scope_repo/$path")"
+    echo "# change" >>"$scope_repo/$path"
+  done
+  git -C "$scope_repo" add -A
+  git -C "$scope_repo" commit -q -m "chore: change"
+  [ "$("$scope_repo/scripts/task" kernel:scope main 2>/dev/null)" = "$want" ]
+}
+expect "a change to documents needs no replay" scope_is none docs/blueprint.md README.md
+expect "a change to another script needs no replay" scope_is none scripts/agent scripts/task.md
+expect "a change to a proof needs the replay" scope_is project LeanSieve/Foo.lean
+expect "a change to a statement and a document needs the replay" \
+  scope_is project README.md Challenge/Foo.lean
+expect "a change to a Lean file outside the libraries needs the replay" \
+  scope_is project scripts/project-constants.lean
+expect "a change to lakefile.toml needs the replay" scope_is project lakefile.toml
+expect "a change to lake-manifest.json needs the replay" scope_is project lake-manifest.json
+expect "a change to lean-toolchain needs the replay" scope_is project lean-toolchain
+expect "a change to vendor/ needs the replay" scope_is project vendor/formal-papers/README.md
+expect "a change to the task script needs the replay" scope_is project scripts/task
+expect "a change to the CI workflow needs the replay" scope_is project .github/workflows/ci.yml
+refute "kernel:scope fails for a base that does not exist" \
+  "$scope_repo/scripts/task" kernel:scope no-such-branch
+refute "kernel:scope fails without a base when origin has no default branch" \
+  "$scope_repo/scripts/task" kernel:scope
+
+echo "task compare"
+# A stub stands in for lake. It records its arguments, so the test needs no toolchain.
+compare_dir=$tmp/compare
+mkdir -p "$compare_dir/scripts" "$compare_dir/bin"
+cp "$root/scripts/task" "$compare_dir/scripts/task"
+cat >"$compare_dir/bin/lake" <<'STUB'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >lake.args
+exit "${LAKE_STUB_EXIT:-0}"
+STUB
+chmod +x "$compare_dir/bin/lake"
+compare() { PATH="$compare_dir/bin:$PATH" "$compare_dir/scripts/task" compare; }
+holes=$compare_dir/.lake/audit-holes
+printf '%s\n' "audit Challenge.Foo by Proofs.foo" "-- audit Challenge.Old by Proofs.old" \
+  "example : Challenge.Helper 3 := by decide" "audit Challenge.Bar by Proofs.bar" \
+  >"$compare_dir/Audit.lean"
+expect "compare passes when the comparator passes" compare
+expect "writes a theorem without a proof for each audit line" \
+  grep -qx "public theorem Proofs.foo : Challenge.Foo := sorry" "$holes/AuditHoles.lean"
+expect "the theorems import the statements only" \
+  test "$(grep -c import "$holes/AuditHoles.lean")" = 1
+refute "writes no theorem for a line that is not an audit line" \
+  grep -q -e Old -e Helper "$holes/AuditHoles.lean"
+expect "names each proof in the configuration" \
+  grep -qF '"theorem_names": ["Proofs.foo","Proofs.bar"]' "$holes/comparator.json"
+expect "permits the three axioms only" \
+  grep -qF '"permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]' "$holes/comparator.json"
+expect "runs the comparator with that configuration" \
+  grep -q "^comparator --config .lake/audit-holes/comparator.json" "$compare_dir/lake.args"
+cp "$holes/AuditHoles.lean" "$tmp/holes.first"
+expect "compare passes a second time" compare
+expect "the second run writes the same theorems" cmp -s "$tmp/holes.first" "$holes/AuditHoles.lean"
+refute "compare fails when the comparator fails" env LAKE_STUB_EXIT=1 PATH="$compare_dir/bin:$PATH" \
+  "$compare_dir/scripts/task" compare
+echo "-- no audit line" >"$compare_dir/Audit.lean"
+refute "compare fails when Audit.lean has no audit line" compare
 
 echo "commit-msg hook"
 hook=$root/.githooks/commit-msg
