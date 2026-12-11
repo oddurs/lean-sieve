@@ -35,7 +35,8 @@ None of these three results is new in Lean. Brun's theorem is also formalized in
 repository adds the Mathlib-only statements and the audit.
 
 [docs/blueprint.md](docs/blueprint.md) gives the proof plan for the statements that are not
-yet proved.
+yet proved. [docs/prior-art.md](docs/prior-art.md) records what other Lean projects prove in
+sieve theory.
 
 The proof of `BrunTitchmarshWithLevel` is Arend Mellendijk's Selberg sieve from the
 [PrimeNumberTheoremAnd](https://github.com/AlexKontorovich/PrimeNumberTheoremAnd) project.

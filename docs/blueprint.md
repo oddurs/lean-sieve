@@ -28,7 +28,7 @@ twin primes.
 
 ## Later targets
 
-These have no node list yet.
-
-- The fundamental lemma of sieve theory.
-- Brun–Titchmarsh with main term `(2 + ε) y / log y`.
+No target is chosen. The earlier candidates, the fundamental lemma and Brun–Titchmarsh with
+main term `(2 + ε) y / log y`, are proved in other projects. See
+[prior-art.md](prior-art.md) for the survey and for the results that the survey did not
+find.
