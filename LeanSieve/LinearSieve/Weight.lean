@@ -98,6 +98,13 @@ theorem weight_le_exp_neg (s : ℝ) : weight s ≤ exp (-s) := by
         mul_le_mul h1 h2 (div_nonneg (by norm_num) (max_three_pos s).le) (exp_pos _).le
     _ = exp (-s) := mul_one _
 
+theorem weight_le_one (s : ℝ) : weight s ≤ 1 := by
+  have h1 : exp (-max s 2) ≤ 1 := exp_le_one_iff.2 (by linarith [le_max_right s 2])
+  have h2 : 3 / max s 3 ≤ 1 := (div_le_one (max_three_pos s)).2 (le_max_right _ _)
+  calc weight s ≤ 1 * 1 :=
+        mul_le_mul h1 h2 (div_nonneg (by norm_num) (max_three_pos s).le) zero_le_one
+    _ = 1 := mul_one 1
+
 /-- A shift to the right by `d` costs the factor `exp (-d)` at most. -/
 theorem weight_add_le {u d : ℝ} (hu : 2 ≤ u) (hd : 0 ≤ d) :
     weight (u + d) ≤ exp (-d) * weight u := by

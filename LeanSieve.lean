@@ -13,6 +13,7 @@ public import LeanSieve.LinearSieve.Iterates
 public import LeanSieve.LinearSieve.Monotone
 public import LeanSieve.LinearSieve.PartialSummation
 public import LeanSieve.LinearSieve.Recursion
+public import LeanSieve.LinearSieve.Series
 public import LeanSieve.LinearSieve.Statements
 public import LeanSieve.LinearSieve.Weight
 public import LeanSieve.TwinPrimes.Brun
