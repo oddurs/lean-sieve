@@ -19,4 +19,8 @@ while read -r _local_ref _local_sha remote_ref _remote_sha; do
   fi
 done
 
+# Git exports GIT_DIR and related variables to a hook. Lake runs git inside each
+# dependency, and those variables would point that git at this repository.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 "$root/scripts/task" check
