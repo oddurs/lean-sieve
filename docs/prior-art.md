@@ -72,3 +72,5 @@ results. The search can miss a project.
   at most `K (log z / log w) ^ κ`.
 - The README of formal-papers says that its statements can differ from the mathematics
   that they name. A statement that this project uses must be read again here.
+
+A scratch line. This pull request measures the CI time of a change to a document only.
