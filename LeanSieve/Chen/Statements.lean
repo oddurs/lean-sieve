@@ -7,17 +7,20 @@ module
 
 public import Challenge.ChenSieve
 public import LeanSieve.Chen.Constant
+public import Challenge.RemainderSum
 public import LeanSieve.Chen.Dimension
+public import LeanSieve.Chen.RemainderSum
 
 /-!
 # The steps of Chen's argument: proofs of the statements
 
-This file proves `Challenge.ChenWeightedInequality`, `Challenge.ShiftedPrimeSieveExists` and
-`Challenge.ChenConstantBound`. The statements count with `Set.ncard` and sum with `finsum`.
-The proof files count with `Finset.card` and sum over the finite set `primesBetween`. The
-first part of this file proves that the two forms are equal. The second part collects the
-theorems of `Weighted.lean`, `ShiftedPrimes.lean`, `MainTerm.lean`, `Dimension.lean` and
-`Constant.lean`. Those files describe the arguments.
+This file proves `Challenge.ChenWeightedInequality`, `Challenge.ShiftedPrimeSieveExists`,
+`Challenge.ChenConstantBound` and `Challenge.ShiftedPrimeRemainderSum`. The statements count
+with `Set.ncard` and sum with `finsum`. The proof files count with `Finset.card` and sum over
+the finite set `primesBetween`. The first part of this file proves that the two forms are
+equal. The second part collects the
+theorems of `Weighted.lean`, `ShiftedPrimes.lean`, `MainTerm.lean`, `Dimension.lean`,
+`Constant.lean` and `RemainderSum.lean`. Those files describe the arguments.
 -/
 
 public section
@@ -111,5 +114,12 @@ theorem shiftedPrimeSieveExists : ShiftedPrimeSieveExists := by
 /-- The main terms of Chen's argument leave the constant `1 / 80`. -/
 theorem chenConstantBound : ChenConstantBound := fun _ _ h =>
   chen_constant_ge h.2.1 h.2.2.1 h.2.2.2.1 h.2.2.2.2.2
+
+/-- The Bombieri–Vinogradov theorem for the primes `p ≤ N` with `d ∣ p + 2`. -/
+theorem shiftedPrimeRemainderSum : ShiftedPrimeRemainderSum := fun A hA => by
+  obtain ⟨B, hB, C, hC, h⟩ := exists_sum_abs_shiftedPrimeCount_sub_le A hA
+  refine ⟨B, hB, C, hC, fun N Q hN hQ => ?_⟩
+  simp only [ncard_shiftedPrimes]
+  exact h N hN Q hQ
 
 end LeanSieve

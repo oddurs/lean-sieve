@@ -4,6 +4,8 @@ set -eu
 # `scripts/agent scratch`, `scripts/agent pr`, the hooks, `scripts/check-blueprint`,
 # `scripts/prior-art` and the verbs `kernel:scope` and `compare` of `scripts/task`.
 # They run against a scratch clone with a bare origin, so they touch no real remote.
+# The last section runs `scripts/audit-lines.lean` on a scratch plan. It needs the toolchain
+# and the built project, which `scripts/task test` builds before this file runs.
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
@@ -41,7 +43,7 @@ check=$root/scripts/check-blueprint
 plan_header='| Node | State | Statement | Needs | Description | Source |
 |---|---|---|---|---|---|'
 good_plan="$plan_header
-| A1 | proved | | | A lemma. | \`A.lean\` |
+| A1 | proved | | | A lemma. | \`A.lean\`. Proof: \`LeanSieve.a_lemma\` |
 | A2 | proved | \`Foo\` | A1 | The first statement. | \`A.lean\` |
 | A3 | planned | | A2 | A later lemma. | A book |
 | A4 | stated | Bar | A3, A1 | The second statement. | |"
@@ -964,6 +966,97 @@ refute "pr refuses --body-file without a path" run_pr scripts/agent pr --body-fi
 refute "pr refuses an argument that it does not know" run_pr scripts/agent pr --bodyfile "$prs/body.md"
 refute "a refused run pushes nothing" pushed feat/refused
 refute "a refused run calls no gh command" test -s "$prs/gh/log"
+
+echo "check-blueprint: the evidence for a proved node"
+# This section has its own plan, so it depends on no other section.
+evidence=$tmp/evidence
+evidence_plan="| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|
+| E1 | proved | | | A lemma. | \`E.lean\`. Proof: \`LeanSieve.one\`, \`LeanSieve.Two.two\` |
+| E2 | proved | Foo | E1 | A statement and one more theorem. | Proof: \`LeanSieve.three\` |
+| E3 | planned | | E2 | A later lemma. | A book |"
+# evidence_case <sed script> writes the plan with one change to $evidence.
+evidence_case() {
+  rm -rf "$evidence"
+  mkdir -p "$evidence/docs" "$evidence/Challenge"
+  printf '%s\n' "$evidence_plan" | sed "$1" >"$evidence/docs/blueprint.md"
+  echo "audit Challenge.Foo by LeanSieve.foo" >"$evidence/Audit.lean"
+  printf '%s\n' "def Foo : Prop :=" "  True" >"$evidence/Challenge/Basic.lean"
+}
+# evidence_rejects <description> <pattern> <sed script> requires the expected message.
+evidence_rejects() {
+  evidence_case "$3"
+  if "$root/scripts/check-blueprint" "$evidence" >"$tmp/evidence.out" 2>&1; then
+    fail "$1 (the check passed)"
+  elif grep -q -- "$2" "$tmp/evidence.out"; then
+    pass "$1"
+  else
+    fail "$1 (the message did not match: $2)"
+  fi
+}
+evidence_case 's/^$//'
+expect "accepts a proved node with a list of proofs and a proved node with both" \
+  "$root/scripts/check-blueprint" "$evidence"
+"$root/scripts/check-blueprint" "$evidence" >"$tmp/evidence.out" 2>&1 || fail "the check passes"
+expect "counts the audited nodes and the checked nodes" \
+  grep -q "of the proved nodes, 1 are audited and 1 are checked" "$tmp/evidence.out"
+evidence_rejects "rejects a proved node with no statement and no proof" \
+  "E1 is proved, and it names no statement and no proof" "s/\. Proof: \`LeanSieve.one\`.*two\`//"
+evidence_rejects "rejects a list of proofs with no name" \
+  'E1 has the word "Proof:" and no proof after it' "s/Proof: \`LeanSieve.one\`.*two\`/Proof:/"
+evidence_rejects "rejects a proof without backticks" \
+  'E1 names the proof "LeanSieve.one"' "s/\`LeanSieve.one\`/LeanSieve.one/"
+evidence_rejects "rejects a proof outside the namespace LeanSieve" \
+  "E1 names the proof \"\`Nat.add_comm\`\"" "s/\`LeanSieve.one\`/\`Nat.add_comm\`/"
+evidence_rejects "rejects text after the list of proofs" \
+  "E1 names the proof \"\`LeanSieve.Two.two\` and more\"" "s/two\` |/two\` and more |/"
+evidence_rejects "rejects a list of proofs in a node that is not proved" \
+  "E3 is planned, and it names a proof" "s/| A book |/| Proof: \`LeanSieve.four\` |/"
+
+echo "audit-lines: the proofs that the plan names"
+# The program reads the `.olean` files of the project, so this section needs the build.
+# The first audit line gives a statement and a theorem of the project that exist.
+first=$(awk '/^audit[ \t]+Challenge\.[^ \t]+[ \t]+by[ \t]/ { print $2, $4; exit }' "$root/Audit.lean")
+real_statement=${first% *}
+real_proof=${first#* }
+lines_plan=$tmp/lines-plan.md
+# audit_plan <row>... runs the program on a plan with these rows.
+audit_plan() {
+  printf '%s\n' "| Node | State | Statement | Needs | Description | Source |" \
+    "|---|---|---|---|---|---|" "$@" >"$lines_plan"
+  (cd "$root" && lake env lean --run scripts/audit-lines.lean --plan "$lines_plan" \
+    "$real_statement" "$real_proof") >"$tmp/lines.out" 2>&1
+}
+if [ -z "$real_proof" ]; then
+  fail "Audit.lean has an audit line"
+elif audit_plan "| P1 | proved | | | A lemma. | Proof: \`$real_proof\` |" \
+  "| P2 | planned | | P1 | A later lemma. | A book |"; then
+  pass "accepts a plan that names a theorem of the project"
+  expect "counts the proofs and the nodes" grep -q "names 1 proof(s) for 1 node(s)" "$tmp/lines.out"
+else
+  fail "accepts a plan that names a theorem of the project"
+  cat "$tmp/lines.out" >&2
+fi
+# One run with each kind of wrong row: a run loads the project, and that takes 7 seconds.
+if audit_plan "| P1 | proved | | | A name that does not exist. | Proof: \`LeanSieve.no_such_theorem\` |" \
+  "| P2 | proved | | | A definition. | Proof: \`$real_statement\` |" \
+  "| P3 | proved | | | A theorem of another project. | Proof: \`Nat.add_comm\` |" \
+  "| P4 | proved | | | No evidence. | A book |" \
+  "| P5 | proved | | | A correct row. | Proof: \`$real_proof\` |"; then
+  fail "rejects a plan with wrong proofs (the program passed)"
+else
+  pass "rejects a plan with wrong proofs"
+fi
+expect "rejects a proof that no module declares" \
+  grep -q "P1: no module of the project declares LeanSieve.no_such_theorem" "$tmp/lines.out"
+expect "rejects a name that is not a theorem" \
+  grep -q "P2: $real_statement is not a theorem" "$tmp/lines.out"
+expect "rejects a theorem that is not in a module of LeanSieve" \
+  grep -q "P3: Nat.add_comm is not in a module of LeanSieve" "$tmp/lines.out"
+expect "rejects a proved node with no statement and no proof" \
+  grep -q "P4 is proved, and it names no statement and no proof" "$tmp/lines.out"
+refute "reports no error for the correct row" grep -q "P5" "$tmp/lines.out"
+expect "counts the rejected proofs" grep -q "4 proof(s) of .* rejected" "$tmp/lines.out"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-workflow: $failures failure(s)" >&2

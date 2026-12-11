@@ -68,7 +68,7 @@ The body says why the change exists. A commit message does not credit a tool.
 |---|---|
 | `scripts/task lint` | Checks statement-file imports, then builds with warnings as errors |
 | `scripts/task test` | Runs the audit, the check of the audit lines and the workflow tests |
-| `scripts/task audit:lines` | Checks the type and the axioms of each audited proof outside the project |
+| `scripts/task audit:lines` | Checks the type and the axioms of each audited proof, and the axioms of each proof that the plan names, outside the project |
 | `scripts/task build` | Builds every library |
 | `scripts/task check` | All of the above |
 | `scripts/task kernel` | Replays every declaration through the kernel in a new process |
@@ -99,6 +99,11 @@ The body says why the change exists. A commit message does not credit a tool.
   and `scripts/task test` runs it. It does not run the kernel, and it trusts each `.olean`
   file, so it passes a declaration that a proof file added with the kernel check off.
   `compare` rejects that declaration, and `compare` stays the judge.
+  The program also reads the lists of proofs in `docs/blueprint.md`. It checks that each name
+  is a theorem of a module of `LeanSieve` and depends on the three permitted axioms only. It
+  does not read the type of such a theorem, and `compare` does not judge the theorem.
+  `scripts/check-blueprint` checks the form of the lists, and it rejects a `proved` node that
+  names no statement and no proof.
 - `scripts/task cheats` runs `scripts/test-cheats`. The test copies the project to
   `.lake/cheats/`, without the dependencies, and writes one change after another into the
   copy. It first requires that `audit:lines` and `compare` pass on the copy. The first cheat

@@ -24,6 +24,11 @@ audit Challenge.LinearSieveMonotone by LeanSieve.linearSieveMonotone
 audit Challenge.ChenWeightedInequality by LeanSieve.chenWeightedInequality
 audit Challenge.ShiftedPrimeSieveExists by LeanSieve.shiftedPrimeSieveExists
 audit Challenge.ChenConstantBound by LeanSieve.chenConstantBound
+audit Challenge.ShiftedPrimeRemainderSum by LeanSieve.shiftedPrimeRemainderSum
+audit Challenge.ExpIntegralLimit by LeanSieve.expIntegralLimit
+audit Challenge.SievePartialSummation by LeanSieve.sievePartialSummation
+audit Challenge.LinearSieveWeight by LeanSieve.linearSieveWeight
+audit Challenge.LinearSieveIterates by LeanSieve.linearSieveIterates
 
 -- Each definition has one check that fails under the most likely misstatement.
 example : Challenge.IsTwinPrime 3 := by decide
@@ -123,3 +128,71 @@ example : 13 ∉ Challenge.shiftedSquares 13 3 4 := by
 example : 103 ∉ Challenge.shiftedTriples 103 5 5 := by
   rintro ⟨-, -, p₁, p₂, p₃, -, -, -, hz, hy, -⟩
   linarith
+
+-- `Nat.primeCounting N` counts the primes `p ≤ N`, as the count of `ShiftedPrimeRemainderSum`
+-- does. The check fails for the count of the primes `p < N`.
+example : Nat.primeCounting 5 = 3 := by decide
+
+-- `sieveWeight` has one value on each of its three ranges. The checks fail when a range has
+-- the formula of another range, and when the factor `3 / s` is absent above 3.
+example : Challenge.sieveWeight 0 = Real.exp (-2) := by norm_num [Challenge.sieveWeight]
+example : Challenge.sieveWeight (5 / 2) = Real.exp (-(5 / 2)) := by
+  norm_num [Challenge.sieveWeight]
+example : Challenge.sieveWeight 6 = Real.exp (-6) / 2 := by
+  norm_num [Challenge.sieveWeight]
+  ring
+
+-- `sieveIterate 1`: `s * f_1 s = 3 - s` below 3, and `f_1` is zero above 3.
+example : Challenge.sieveIterate 1 1 = 2 := by norm_num [Challenge.sieveIterate]
+example : Challenge.sieveIterate 1 4 = 0 := by norm_num [Challenge.sieveIterate]
+-- `s * f_n s` is constant below the cut. The cut is 2 for even `n` and 3 for odd `n`. The
+-- checks fail when the two cuts are swapped.
+example : Challenge.sieveIterate 2 1 = 2 * Challenge.sieveIterate 2 2 := by
+  norm_num [Challenge.sieveIterate]
+  ring
+example : Challenge.sieveIterate 3 1 = 3 * Challenge.sieveIterate 3 3 := by
+  have h : ¬ Even (1 + 2) := by decide
+  norm_num [Challenge.sieveIterate, h]
+  ring
+-- The value `f_2 2 = (3 log 3 - 2) / 2`: the integral of `f_1 (t - 1) = 3 / (t - 1) - 1` over
+-- `2 < t ≤ 4`. The check fails without the shift `t - 1`, without the division by `s`, and
+-- when the integral starts at another point than `max s 2`.
+example : Challenge.sieveIterate 2 2 = (3 * Real.log 3 - 2) / 2 := by
+  have hcont : ContinuousOn (fun t : ℝ => 3 / (t - 1) - 1) (Set.Icc 2 4) :=
+    (continuousOn_const.div (by fun_prop) fun t ht => by linarith [ht.1]).sub continuousOn_const
+  have h : ∫ t in Set.Ioi (2 : ℝ), Challenge.sieveIterate 1 (t - 1) =
+      ∫ t in (2 : ℝ)..4, (3 / (t - 1) - 1) := by
+    rw [intervalIntegral.integral_of_le (by norm_num),
+      ← Set.Ioc_union_Ioi_eq_Ioi (show (2 : ℝ) ≤ 4 by norm_num)]
+    have h0 : ∀ t ∈ Set.Ioi (4 : ℝ), Challenge.sieveIterate 1 (t - 1) = 0 := fun t ht => by
+      have : (3 : ℝ) ≤ t - 1 := by linarith [Set.mem_Ioi.1 ht]
+      simp [Challenge.sieveIterate, min_eq_right this]
+    have h1 : ∀ t ∈ Set.Ioc (2 : ℝ) 4, Challenge.sieveIterate 1 (t - 1) = 3 / (t - 1) - 1 :=
+      fun t ht => by
+        have h3 : t - 1 ≤ 3 := by linarith [ht.2]
+        have hp : t - 1 ≠ 0 := by linarith [ht.1]
+        simp only [Challenge.sieveIterate, min_eq_left h3]
+        field_simp
+    have hi : MeasureTheory.IntegrableOn (fun t => Challenge.sieveIterate 1 (t - 1))
+        (Set.Ioi (4 : ℝ)) :=
+      MeasureTheory.integrableOn_zero.congr_fun (fun t ht => (h0 t ht).symm) measurableSet_Ioi
+    have hc : MeasureTheory.IntegrableOn (fun t : ℝ => 3 / (t - 1) - 1) (Set.Ioc (2 : ℝ) 4) :=
+      hcont.integrableOn_Icc.mono_set Set.Ioc_subset_Icc_self
+    rw [MeasureTheory.setIntegral_union Set.Ioc_disjoint_Ioi_same measurableSet_Ioi
+      (hc.congr_fun (fun t ht => (h1 t ht).symm) measurableSet_Ioc) hi,
+      MeasureTheory.setIntegral_congr_fun measurableSet_Ioi h0,
+      MeasureTheory.setIntegral_congr_fun measurableSet_Ioc h1]
+    simp
+  have h2 : ∫ t in (2 : ℝ)..4, (3 / (t - 1) - 1) = 3 * Real.log 3 - 2 := by
+    have hd : ∀ t ∈ Set.uIcc (2 : ℝ) 4,
+        HasDerivAt (fun t => 3 * Real.log (t - 1) - t) (3 / (t - 1) - 1) t := fun t ht => by
+      rw [Set.uIcc_of_le (by norm_num)] at ht
+      have hp : t - 1 ≠ 0 := by linarith [ht.1]
+      have h := ((((hasDerivAt_id t).sub_const 1).log hp).const_mul 3).sub (hasDerivAt_id t)
+      exact h.congr_deriv (by simp [div_eq_mul_inv])
+    rw [intervalIntegral.integral_eq_sub_of_hasDerivAt hd]
+    · norm_num
+      ring
+    · exact ContinuousOn.intervalIntegrable (by rwa [Set.uIcc_of_le (by norm_num)])
+  rw [Challenge.sieveIterate]
+  norm_num [h, h2]
