@@ -1,0 +1,49 @@
+# Contributing
+
+## Set up once
+
+```sh
+scripts/setup
+scripts/agent doctor
+```
+
+## Workflow
+
+One unit of work is one worktree, one branch and one pull request. `main` advances only
+through a merged pull request; a local hook and branch protection both refuse a direct push.
+
+1. Start: `scripts/agent start <type>/<slug>`. The type is one of `feat fix chore docs perf
+   refactor test`. The command creates the branch from `origin/main` in
+   `../.worktrees/lean-sieve/<type>/<slug>/` and prints the path.
+2. Work in that directory.
+3. Check: `scripts/agent check`. This runs `scripts/task check`, the same command that CI runs.
+4. Commit: `scripts/agent commit "<message>"`.
+5. Open the pull request: `scripts/agent pr`. Add `--draft` for a draft.
+6. Stay current: `scripts/agent sync` rebases the branch onto `origin/main`.
+7. After the merge: `scripts/agent done` removes the worktree and the branch.
+
+Pull requests are squash-merged. A solo maintainer cannot approve their own pull request,
+so the required number of approvals is 0. The required status check is `required`.
+
+## Commits
+
+Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope)!: subject`.
+Write the subject in the imperative, at most 72 characters, with no trailing period.
+The body says why the change exists. A commit message does not credit a tool.
+
+## Checks
+
+| Command | Effect |
+|---|---|
+| `scripts/task lint` | Checks statement-file imports, then builds with warnings as errors |
+| `scripts/task test` | Runs the audit and the workflow tests |
+| `scripts/task build` | Builds every library |
+| `scripts/task check` | All of the above |
+
+Lean has no source formatter, so `scripts/task fmt` does nothing.
+
+## Mathematics
+
+Read [docs/conventions.md](docs/conventions.md) before you add a statement or a proof.
+The two rules that matter most: a statement goes in `Challenge/` and imports only Mathlib,
+and a proved statement gets an `audit` line in `Audit.lean`.

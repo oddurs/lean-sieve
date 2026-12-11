@@ -1,0 +1,45 @@
+# Conventions
+
+## Statements and proofs live apart
+
+- A file in `Challenge/` defines statements as `Prop`s. It imports Mathlib and other
+  `Challenge` files only. `scripts/task lint` enforces the import rule.
+- A file in `LeanSieve/` proves statements. A proof of `Challenge.Foo` is a theorem
+  `LeanSieve.foo : Challenge.Foo`.
+- `Audit.lean` has one line `audit Challenge.Foo by LeanSieve.foo` for each proved
+  statement. The line fails when the types differ or when the proof depends on an axiom
+  other than `propext`, `Quot.sound` and `Classical.choice`.
+
+## Rules for a statement
+
+- Use Mathlib definitions. Define a new notion only when Mathlib has none, and define it
+  in the `Challenge` file where a reader can see it.
+- Give each new definition a check in `Audit.lean` that fails under the most likely
+  misstatement: an off-by-one endpoint, a missing hypothesis, a swapped quantifier.
+- State every hypothesis in the statement. A statement hides nothing in a structure field.
+- A change to a statement is a change of meaning. Make that change in its own pull request,
+  and say in the description what the old and new statements mean.
+
+## Rules for a proof
+
+- No `sorry`, no new `axiom`, no `native_decide`. The build fails on a warning, and the
+  audit fails on an extra axiom.
+- Take a constant as a parameter where a later result needs to choose the constant.
+  Fix the number in the final statement, not in the lemmas.
+- Build on `BoundingSieve` and `SelbergSieve` from Mathlib. Do not define a parallel sieve
+  structure.
+- A numerical fact that needs a long computation goes in its own file, so that the theory
+  files stay fast to build.
+- Say in the module docstring whose argument the proof follows.
+
+## Lean style
+
+- Each file is a module: `module`, then `public import` lines, then a docstring.
+- Each file starts with the Apache-2.0 header that Mathlib uses.
+- Follow the Mathlib naming and style guides. The Mathlib standard linters run on every
+  build.
+
+## Before a claim of novelty
+
+Search Mathlib, the PrimeNumberTheoremAnd project and the literature first. Record in the
+pull request what the search found.

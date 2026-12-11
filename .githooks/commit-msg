@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+# Reject a message that is not a Conventional Commit or that credits a tool.
+
+msg_file=$1
+subject=$(sed -n '1p' "$msg_file")
+
+pattern='^(feat|fix|chore|docs|perf|refactor|test)(\([a-z0-9._/-]+\))?!?: [^ ].*[^.]$'
+if ! printf '%s\n' "$subject" | grep -qE "$pattern"; then
+  echo "commit-msg: subject is not a Conventional Commit:" >&2
+  echo "  $subject" >&2
+  echo "expected: <type>(<scope>)!: <subject>, no trailing period" >&2
+  exit 1
+fi
+
+if [ "$(printf '%s' "$subject" | wc -m)" -gt 72 ]; then
+  echo "commit-msg: subject is longer than 72 characters" >&2
+  exit 1
+fi
+
+# This list must name what it rejects.
+attribution='co-authored-by:.*(claude|anthropic|copilot|openai|chatgpt|gemini|cursor|codex)|generated (with|by)|as an ai|🤖|noreply@anthropic\.com'
+if grep -v '^#' "$msg_file" | grep -qiE "$attribution"; then
+  echo "commit-msg: the message credits a tool. Remove the attribution." >&2
+  exit 1
+fi

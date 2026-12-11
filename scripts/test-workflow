@@ -1,0 +1,104 @@
+#!/bin/sh
+set -eu
+# Tests for the commit-msg hook and for `scripts/agent start`.
+# They run against a scratch clone with a bare origin, so they touch no real remote.
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+
+# A git hook exports GIT_DIR and friends; the scratch repositories must not inherit them.
+for var in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do
+  unset "$var"
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+failures=0
+pass() { printf '%s\n' "  ok: $*"; }
+fail() {
+  printf '%s\n' "  FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+expect() {
+  description=$1
+  shift
+  if "$@" >/dev/null 2>&1; then pass "$description"; else fail "$description"; fi
+}
+refute() {
+  description=$1
+  shift
+  if "$@" >/dev/null 2>&1; then fail "$description"; else pass "$description"; fi
+}
+
+echo "commit-msg hook"
+hook=$root/.githooks/commit-msg
+message() {
+  printf '%s\n' "$1" >"$tmp/msg"
+  "$hook" "$tmp/msg"
+}
+expect "accepts a plain conventional subject" message "feat: add the Brun sieve"
+expect "accepts a scope and a breaking mark" message "fix(audit)!: reject extra axioms"
+refute "rejects a subject without a type" message "add the Brun sieve"
+refute "rejects a trailing period" message "feat: add the Brun sieve."
+refute "rejects a subject over 72 characters" message \
+  "feat: this subject line is much longer than the seventy-two characters allowed"
+refute "rejects a co-author trailer that names a tool" message "feat: add x
+
+Co-authored-by: Claude <noreply@anthropic.com>"
+refute "rejects a generated-with footer" message "feat: add x
+
+Generated with a tool"
+
+echo "agent start"
+git init -q --bare "$tmp/origin.git"
+git init -q -b main "$tmp/repo"
+cd "$tmp/repo"
+git config user.name test
+git config user.email test@example.invalid
+mkdir -p scripts
+cp "$root/scripts/agent" scripts/agent
+echo tracked >tracked.txt
+git add -A
+git commit -q -m "chore: initial commit"
+git remote add origin "$tmp/origin.git"
+git push -q -u origin main
+git remote set-head origin main
+
+echo local >local.txt
+mkdir -p localdir nested
+echo inner >localdir/inner.txt
+echo deep >nested/deep.txt
+cat >.git/info/exclude <<'EXCLUDE'
+# a comment
+/local.txt
+/localdir
+/nested/deep.txt
+/absent.txt
+/*.glob
+/tracked.txt
+EXCLUDE
+
+scripts/agent start feat/demo >/dev/null 2>&1 || fail "start exits zero"
+wt=$tmp/.worktrees/repo/feat/demo
+expect "creates the worktree at the expected path" test -d "$wt"
+expect "links a literal file" test -L "$wt/local.txt"
+expect "links a directory" test -L "$wt/localdir"
+expect "links a nested path" test -L "$wt/nested/deep.txt"
+refute "does not link an absent path" test -e "$wt/absent.txt"
+refute "does not replace a tracked file" test -L "$wt/tracked.txt"
+if [ -z "$(git -C "$wt" status --porcelain)" ]; then
+  pass "the worktree status is clean"
+else
+  fail "the worktree status is clean"
+fi
+refute "refuses a second start for the same branch" scripts/agent start feat/demo
+refute "refuses a branch name without a type" scripts/agent start demo
+git worktree remove --force "$wt"
+expect "removal leaves the primary file intact" test -f local.txt
+expect "removal leaves the primary directory intact" test -f localdir/inner.txt
+
+if [ "$failures" -gt 0 ]; then
+  echo "test-workflow: $failures failure(s)" >&2
+  exit 1
+fi
+echo "test-workflow: all passed"

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+# Refuse a push to the default branch, then run the full check.
+
+root=$(git rev-parse --show-toplevel)
+if ! head=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
+  if ! git remote set-head origin --auto >/dev/null 2>&1; then
+    echo "pre-push: cannot resolve the default branch of origin" >&2
+    exit 1
+  fi
+  head=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD)
+fi
+default=${head#origin/}
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/$default" ]; then
+    echo "pre-push: $default advances only through a merged pull request" >&2
+    exit 1
+  fi
+done
+
+"$root/scripts/task" check

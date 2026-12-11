@@ -1,0 +1,31 @@
+name = "LeanSieve"
+defaultTargets = ["LeanSieve", "Challenge"]
+testDriver = "Audit"
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = false
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+
+[[require]]
+name = "PrimeNumberTheoremAnd"
+git = "https://github.com/AlexKontorovich/PrimeNumberTheoremAnd.git"
+rev = "471f10c8164d59ed782680c5cd5d884e632e43c9"
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4.git"
+rev = "v4.36.0"
+
+# Statements only. Every file in this library imports Mathlib and nothing else.
+[[lean_lib]]
+name = "Challenge"
+
+# Proofs of the statements in `Challenge`.
+[[lean_lib]]
+name = "LeanSieve"
+
+# Checks each proof against its statement and against the permitted axioms.
+[[lean_lib]]
+name = "Audit"

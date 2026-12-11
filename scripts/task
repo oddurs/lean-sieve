@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+# The one interface between automation and the Lean toolchain.
+# CI, the git hooks and scripts/agent call these verbs and nothing else.
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+usage() {
+  echo "usage: scripts/task {fmt|fmt:check|lint|test|build|check}" >&2
+  exit 2
+}
+
+# A statement file must be readable without any proof, so it may import
+# Mathlib and other statement files only.
+check_statement_imports() {
+  bad=$(awk '/^(public )?(meta )?import / && $0 !~ /import (Mathlib|Challenge)\./ {
+    print FILENAME ":" FNR ": " $0 }' Challenge.lean Challenge/*.lean)
+  if [ -n "$bad" ]; then
+    echo "error: a statement file imports something other than Mathlib:" >&2
+    echo "$bad" >&2
+    return 1
+  fi
+}
+
+case "${1:-}" in
+  # Lean 4 has no source formatter.
+  fmt | fmt:check) ;;
+  lint)
+    check_statement_imports
+    # --wfail turns every warning into an error, `sorry` included.
+    lake build --wfail
+    ;;
+  test)
+    lake test
+    scripts/test-workflow
+    ;;
+  build)
+    lake build
+    ;;
+  check)
+    "$0" fmt:check
+    "$0" lint
+    "$0" test
+    "$0" build
+    ;;
+  *) usage ;;
+esac

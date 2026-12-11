@@ -1,0 +1,196 @@
+#!/bin/sh
+set -eu
+# The branch workflow: one unit of work, one worktree, one branch, one pull request.
+
+say() { printf '%s\n' "agent: $*"; }
+die() {
+  printf '%s\n' "agent: error: $*" >&2
+  exit 1
+}
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: scripts/agent <command>
+  doctor               verify tools, auth, hooks and a clean tree
+  start <type>/<slug>  create a branch and its worktree from the default branch
+  check                run scripts/task check
+  commit <message>     validate the message, then commit
+  pr [--draft]         check, push and open a pull request
+  sync                 rebase the current branch onto the default branch
+  done                 after the merge: remove the worktree and the branch
+  list                 worktrees with their branches and pull request state
+USAGE
+  exit 2
+}
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+common=$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd)
+# The primary checkout owns the shared git directory.
+root=$(dirname "$common")
+repo=$(basename "$root")
+branch_pattern='^(feat|fix|chore|docs|perf|refactor|test)/[a-z0-9][a-z0-9._-]*$'
+commit_pattern='^(feat|fix|chore|docs|perf|refactor|test)(\([a-z0-9._/-]+\))?!?: [^ ].*[^.]$'
+
+default_branch() {
+  if ! ref=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
+    # A repository that was pushed, not cloned, has no origin/HEAD yet.
+    git remote set-head origin --auto >/dev/null 2>&1 ||
+      die "cannot resolve the default branch of origin"
+    ref=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD)
+  fi
+  printf '%s\n' "${ref#origin/}"
+}
+
+current_branch() {
+  git symbolic-ref --quiet --short HEAD || die "HEAD is detached"
+}
+
+# Untracked local files exist only in the primary checkout. Link each literal
+# path from the shared exclude file into the new worktree at $1.
+link_local() {
+  wt=$1
+  exclude=$common/info/exclude
+  [ -f "$exclude" ] || return 0
+  grep -v '^[[:space:]]*#' "$exclude" | while IFS= read -r entry; do
+    path=${entry#/}
+    path=${path%/}
+    [ -n "$path" ] || continue
+    # A pattern names no file that exists, so only literal paths are linked.
+    if [ ! -e "$root/$path" ] || [ -e "$wt/$path" ] || [ -L "$wt/$path" ]; then
+      continue
+    fi
+    mkdir -p "$(dirname "$wt/$path")"
+    ln -s "$root/$path" "$wt/$path"
+    say "linked $path from the primary checkout"
+  done
+}
+
+cmd_doctor() {
+  problems=0
+  note() {
+    printf '%s\n' "  problem: $*"
+    problems=$((problems + 1))
+  }
+  for tool in git gh lake; do
+    command -v "$tool" >/dev/null 2>&1 || note "$tool is not installed"
+  done
+  if command -v gh >/dev/null 2>&1; then
+    gh auth status >/dev/null 2>&1 || note "gh is not authenticated: run gh auth login"
+  fi
+  git remote get-url origin >/dev/null 2>&1 || note "no origin remote"
+  if [ "$(git config --default '' core.hooksPath)" != ".githooks" ]; then
+    say "setting core.hooksPath to .githooks"
+    git config core.hooksPath .githooks
+  fi
+  for hook in commit-msg pre-commit pre-push; do
+    [ -x "$top/.githooks/$hook" ] || note ".githooks/$hook is missing or not executable"
+  done
+  [ -z "$(git status --porcelain)" ] || note "the working tree is not clean"
+  if [ "$problems" -gt 0 ]; then
+    die "$problems problem(s) found"
+  fi
+  say "doctor: no problems"
+}
+
+cmd_start() {
+  branch=${1:-}
+  [ -n "$branch" ] || die "start needs a branch name: <type>/<slug>"
+  printf '%s\n' "$branch" | grep -qE "$branch_pattern" ||
+    die "branch '$branch' does not match $branch_pattern"
+  wt=$(dirname "$root")/.worktrees/$repo/$branch
+  if git show-ref --verify --quiet "refs/heads/$branch"; then
+    die "branch '$branch' already exists"
+  fi
+  [ ! -e "$wt" ] || die "worktree path already exists: $wt"
+  default=$(default_branch)
+  say "fetching origin"
+  git fetch origin
+  say "creating $branch from origin/$default at $wt"
+  mkdir -p "$(dirname "$wt")"
+  git worktree add -b "$branch" "$wt" "origin/$default"
+  link_local "$wt"
+  say "ready. Move there with:"
+  printf '%s\n' "cd $wt"
+}
+
+cmd_check() {
+  "$top/scripts/task" check
+}
+
+cmd_commit() {
+  msg=${1:-}
+  [ -n "$msg" ] || die "commit needs a message"
+  subject=$(printf '%s\n' "$msg" | sed -n '1p')
+  printf '%s\n' "$subject" | grep -qE "$commit_pattern" ||
+    die "subject is not a Conventional Commit: $subject"
+  [ "$(current_branch)" != "$(default_branch)" ] ||
+    die "refusing to commit on the default branch"
+  git commit -m "$msg"
+}
+
+cmd_pr() {
+  draft=''
+  [ "${1:-}" != "--draft" ] || draft='--draft'
+  branch=$(current_branch)
+  default=$(default_branch)
+  [ "$branch" != "$default" ] || die "refusing to open a pull request from $default"
+  cmd_check
+  say "pushing $branch"
+  git push -u origin "$branch"
+  say "opening the pull request"
+  # $draft is empty or one flag, so it must split.
+  # shellcheck disable=SC2086
+  gh pr create --fill --base "$default" --head "$branch" $draft
+}
+
+cmd_sync() {
+  default=$(default_branch)
+  say "rebasing $(current_branch) onto origin/$default"
+  git fetch origin
+  git rebase "origin/$default"
+}
+
+cmd_done() {
+  branch=$(current_branch)
+  default=$(default_branch)
+  [ "$branch" != "$default" ] || die "run done from the worktree of a merged branch"
+  state=$(gh pr view "$branch" --json state --jq .state 2>/dev/null) ||
+    die "no pull request found for $branch"
+  [ "$state" = "MERGED" ] || die "the pull request for $branch is $state, not MERGED"
+  wt=$top
+  [ "$wt" != "$root" ] || die "the branch is checked out in the primary checkout"
+  say "removing worktree $wt"
+  cd "$root"
+  git worktree remove "$wt"
+  # A squash merge leaves the branch unmerged in git's view, so force the delete.
+  say "deleting local branch $branch"
+  git branch -D "$branch"
+  git worktree prune
+  git fetch --prune origin
+  say "updating $default in the primary checkout"
+  git -C "$root" merge --ff-only "origin/$default"
+  say "done. You are no longer in a valid directory: cd $root"
+}
+
+cmd_list() {
+  git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch /{sub("refs/heads/","",$2); print w "\t" $2}' |
+    while IFS="$(printf '\t')" read -r path branch; do
+      state=$(gh pr view "$branch" --json state --jq .state 2>/dev/null || echo "no PR")
+      printf '%s\t%s\t%s\n' "$branch" "$state" "$path"
+    done
+}
+
+command=${1:-}
+[ -n "$command" ] || usage
+shift
+case "$command" in
+  doctor) cmd_doctor ;;
+  start) cmd_start "$@" ;;
+  check) cmd_check ;;
+  commit) cmd_commit "$@" ;;
+  pr) cmd_pr "$@" ;;
+  sync) cmd_sync ;;
+  done) cmd_done ;;
+  list) cmd_list ;;
+  *) usage ;;
+esac
