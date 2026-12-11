@@ -21,6 +21,13 @@ jobs:
         with:
           auto-config: false
           use-mathlib-cache: true
+      # `scripts/task kernel` runs the project in a bwrap sandbox. bwrap needs user
+      # namespaces, and the Ubuntu image denies them to a program without a profile.
+      - name: Install the sandbox for the kernel check
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/task check
 
   required:

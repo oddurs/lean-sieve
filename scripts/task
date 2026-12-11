@@ -7,8 +7,27 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 usage() {
-  echo "usage: scripts/task {fmt|fmt:check|lint|test|build|check}" >&2
+  echo "usage: scripts/task {fmt|fmt:check|lint|test|build|kernel|check}" >&2
   exit 2
+}
+
+# The build checks each proof once, in the process that runs the tactics and the
+# metaprograms. `lake check` exports each declaration of the default targets and of their
+# imports, then replays the export through the kernel in a new process. A declaration that
+# a metaprogram added without the kernel fails here.
+kernel_check() {
+  start=$(date +%s)
+  if [ "$(uname -s)" = Linux ]; then
+    # The sandbox keeps the project away from the checker. `lake check` stops with
+    # instructions when `bwrap` is missing.
+    echo "kernel: lake check, in the bwrap sandbox"
+    lake check
+  else
+    # The sandbox needs Linux namespaces. On another system the replay still runs.
+    echo "kernel: lake check, without the sandbox. CI runs this check in the sandbox."
+    lake check --inadvisably-no-sandbox
+  fi
+  echo "kernel: passed in $(($(date +%s) - start)) s"
 }
 
 # A statement file must be readable without any proof, so it may import
@@ -40,11 +59,15 @@ case "${1:-}" in
   build)
     lake build
     ;;
+  kernel)
+    kernel_check
+    ;;
   check)
     "$0" fmt:check
     "$0" lint
     "$0" test
     "$0" build
+    "$0" kernel
     ;;
   *) usage ;;
 esac

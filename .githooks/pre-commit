@@ -1,6 +1,34 @@
 #!/bin/sh
 set -eu
+# Refuse a commit on the default branch, then run the fast checks.
+
 root=$(git rev-parse --show-toplevel)
+
+# Print the default branch of origin. Fail when origin has none.
+default_branch() {
+  if ! head=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
+    # A repository that was pushed, not cloned, has no origin/HEAD yet.
+    git remote set-head origin --auto >/dev/null 2>&1 || return 1
+    head=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD)
+  fi
+  printf '%s\n' "${head#origin/}"
+}
+
+# A detached HEAD is on no branch. A rebase commits in that state.
+if branch=$(git symbolic-ref --quiet --short HEAD); then
+  if default=$(default_branch); then
+    if [ "$branch" = "$default" ]; then
+      echo "pre-commit: $default advances only through a merged pull request" >&2
+      echo "pre-commit: move the work to a branch: scripts/agent start <type>/<slug>" >&2
+      exit 1
+    fi
+    echo "pre-commit: $branch is not the default branch $default"
+  else
+    # The first commit of a new repository comes before any remote default branch.
+    echo "pre-commit: origin has no default branch, so no branch is protected"
+  fi
+fi
+
 # Git exports GIT_DIR and related variables to a hook. Lake runs git inside each
 # dependency, and those variables would point that git at this repository.
 # shellcheck disable=SC2046
