@@ -25,12 +25,15 @@ To trust a result, read its statement in `Challenge/` and run `scripts/task test
 | `BrunTitchmarshWithLevel`: primes in `[x, x + y]` number at most `2y / log z + 6z(1 + log z)³` | `Challenge/BrunTitchmarsh.lean` | Proved and audited |
 | `TwinPrimeCountBound`: twin primes up to `N` number `O(N / (log N)²)` | `Challenge/TwinPrimes.lean` | Proved and audited |
 | `BrunTheorem`: the reciprocals of the twin primes have a convergent sum | `Challenge/TwinPrimes.lean` | Proved and audited |
+| `ChenTwinTheorem`: infinitely many primes `p` have `p + 2` a prime or a product of two primes | `Challenge/Chen.lean` | Stated, not proved |
+| `ChenTwinCountBound`: such primes up to `N` number at least `c N / (log N)²` | `Challenge/Chen.lean` | Stated, not proved |
+| `ChenGoldbachTheorem`: each large even number is a prime plus a prime or a product of two primes | `Challenge/Chen.lean` | Stated, not proved |
 
 The twin prime proofs apply the Selberg sieve to the values `n (n + 2)`. The explicit form is
 `LeanSieve.TwinPrimes.card_twin_le`: the twin primes below `N` number at most
 `z + 64 N / (log z)² + z (1 + log z)⁶` for each `z > 1`.
 
-None of these three results is new in Lean. Brun's theorem is also formalized in
+None of the three proved results is new in Lean. Brun's theorem is also formalized in
 [atlas-lean](https://github.com/facebookresearch/atlas-lean) and in other projects. This
 repository adds the Mathlib-only statements and the audit.
 

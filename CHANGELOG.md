@@ -11,3 +11,5 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Statements of `TwinPrimeCountBound` and `BrunTheorem`.
 - Proofs of `TwinPrimeCountBound` and `BrunTheorem` by the Selberg sieve on `n (n + 2)`.
 - A survey of sieve theory in other Lean projects, in `docs/prior-art.md`.
+- Statements of Chen's theorem: `ChenTwinTheorem`, `ChenTwinCountBound` and
+  `ChenGoldbachTheorem`. No proof yet.
