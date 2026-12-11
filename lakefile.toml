@@ -1,5 +1,5 @@
 name = "LeanSieve"
-defaultTargets = ["LeanSieve", "Challenge", "PaperLib", "Audit"]
+defaultTargets = ["LeanSieve", "Challenge", "PaperLib", "TauCeti", "Audit"]
 testDriver = "Audit"
 
 [leanOptions]
@@ -37,6 +37,13 @@ name = "PaperLib"
 srcDir = "vendor/formal-papers"
 globs = ["PaperLib.+"]
 leanOptions = { maxSynthPendingDepth = 3, weak.linter.style.header = false }
+
+# Third-party files, copied without change. See vendor/TauCeti/README.md.
+[[lean_lib]]
+name = "TauCeti"
+srcDir = "vendor/TauCeti"
+globs = ["TauCeti.+"]
+leanOptions = { autoImplicit = true, relaxedAutoImplicit = true }
 
 # `scripts/task compare` writes this library: one theorem without a proof for each line of
 # Audit.lean. It is not a default target, so no other verb builds it.
