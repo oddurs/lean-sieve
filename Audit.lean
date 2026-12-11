@@ -108,3 +108,18 @@ example : 2 ∉ Challenge.shiftedSquares 2 3 4 := by
   have h4 : q < 4 := by exact_mod_cast hy
   obtain rfl : q = 3 := by omega
   omega
+-- `shiftedSifted` tests the prime factors of `p + 2`, not of `p`: `7 + 2 = 3 ^ 2` and `3 < 5`.
+example : 7 ∉ Challenge.shiftedSifted 7 5 1 := fun h => by
+  have h3 := h.2.2.2 3 (Nat.mem_primeFactors.mpr ⟨Nat.prime_three, by norm_num, by norm_num⟩)
+  norm_num at h3
+-- `shiftedSquares` needs the square: `13 + 2 = 3 * 5`, and `3 ^ 2` does not divide 15.
+example : 13 ∉ Challenge.shiftedSquares 13 3 4 := by
+  rintro ⟨-, -, q, -, hz, hy, hd⟩
+  have h3 : 3 ≤ q := by exact_mod_cast hz
+  have h4 : q < 4 := by exact_mod_cast hy
+  obtain rfl : q = 3 := by omega
+  omega
+-- `shiftedTriples` needs `z ≤ p₁`: `103 + 2 = 3 * 5 * 7`, and the factor 3 is below 5.
+example : 103 ∉ Challenge.shiftedTriples 103 5 5 := by
+  rintro ⟨-, -, p₁, p₂, p₃, -, -, -, hz, hy, -⟩
+  linarith
