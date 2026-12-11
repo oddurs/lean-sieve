@@ -1,5 +1,5 @@
 name = "LeanSieve"
-defaultTargets = ["LeanSieve", "Challenge", "PaperLib"]
+defaultTargets = ["LeanSieve", "Challenge", "PaperLib", "Audit"]
 testDriver = "Audit"
 
 [leanOptions]
