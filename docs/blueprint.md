@@ -118,12 +118,12 @@ sum hypothesis and a stronger error term. A proof of L3 here does not give that 
 | Node | State | Statement | Needs | Description | Source |
 |---|---|---|---|---|---|
 | C1 | proved | | | The weighted inequality, for `1 < z ≤ y` and `N + 2 < y ^ 3`: the count of `p ≤ N` with `IsP2 (p + 2)` is at least `S - (1 / 2) ∑ S_q - (1 / 2) T - E`. The sum is over the primes `z ≤ q < y`. `T` counts the `p` with `p + 2 = p₁ p₂ p₃` and `z ≤ p₁ < y ≤ p₂ ≤ p₃`. `E` counts the `p` with `q ^ 2 ∣ p + 2` for such a `q`, and `E ≤ 2 (N + 2) / z`. | `LeanSieve/Chen/Weighted.lean` |
-| C2 | planned | | | The sieve for `A`: density `g(p) = 1 / (p - 1)` for odd `p`, `g(2) = 0`, dimension 1, and `V(z)` in terms of the twin prime constant and `log z`. | Mertens' theorem |
+| C2 | proved | | | The sieve for `A`: density `g(p) = 1 / (p - 1)` for odd `p`, `g(2) = 0`. The remainder at odd `d` is the error of the primes in the class `-2` modulo `d`. The sieve has dimension 1. `V(z)` differs from `2 e ^ (-γ) / log z` times the partial product of the twin prime constant by at most `C / (log z) ^ 2`. | Mertens' third theorem of PrimeNumberTheoremAnd |
 | C3 | planned | | | The remainder sum for `A` to level `N ^ (1 / 2) / (log N) ^ B` is `O(N / (log N) ^ 3)`. | Bombieri–Vinogradov of formal-papers |
 | C4 | planned | | L3, C2, C3 | Lower bound for `S(A, z)` with `f(4)`. | |
 | C5 | planned | | L3, C2, C3 | Upper bound for `∑ S(A_q, z)` with `F(4 - 8 u)`, where `q = N ^ u`. | |
 | C6 | planned | | L3 | The switching step: an upper bound for `S(B, y)` with `F`. The remainder sum for `B` needs a Bombieri–Vinogradov estimate for the products `p₁ p₂ p₃`. | The large sieve of formal-papers |
-| C7 | planned | | | The numerical inequality: the main terms of C4, C5 and C6 leave a positive constant. | Interval arithmetic |
+| C7 | proved | | L1 | The numerical inequality: the main terms of C4, C5 and C6 leave a positive constant. With `I` the integral of `log (2 - 3 β) / (β (1 - β))` over `[1 / 8, 1 / 3]`: `I < 37 / 100`, `81 / 200 < log (3 / 2)`, and `f(4)` minus half the integral of `F(4 - 8 u) / u` minus `e ^ γ I / 4` is at least `1 / 80`. | Bordignon, Johnston and Starichkova, arXiv:2207.09452, Lemma 52 |
 | C8 | stated | `ChenTwinCountBound` | C1, C4, C5, C6, C7 | The lower bound `c N / (log N) ^ 2` for the count of `p ≤ N` with `IsP2 (p + 2)`. | |
 | C9 | stated | `ChenTwinTheorem` | C8 | Infinitely many primes `p` have `IsP2 (p + 2)`. | |
 

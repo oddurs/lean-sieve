@@ -42,9 +42,19 @@ uses the beta sieve of [formal-papers](https://github.com/google-deepmind/formal
 copied in `vendor/formal-papers`. This repository adds the Mathlib-only statements and the
 audit.
 
-Two parts of the plan for Chen's theorem are proved and have no statement of their own:
-the linear sieve functions `F` and `f` (`LeanSieve/LinearSieve/Functions.lean`) and Chen's
-weighted inequality (`LeanSieve/Chen/Weighted.lean`).
+These parts of the plan for Chen's theorem are proved and have no statement of their own:
+
+- the linear sieve functions `F` and `f`, and their monotonicity (`LeanSieve/LinearSieve/`);
+- the beta sieve inequalities for each `β ≥ 1` and the identity for the main term
+  (`LeanSieve/LinearSieve/BetaSieve.lean`);
+- Chen's weighted inequality (`LeanSieve/Chen/Weighted.lean`);
+- the sieve for the numbers `p + 2`, its remainder, its dimension and the size of its main
+  term (`LeanSieve/Chen/ShiftedPrimes.lean`, `Dimension.lean`, `MainTerm.lean`);
+- the numerical inequality of Chen's argument (`LeanSieve/Chen/Numerical.lean`,
+  `Constant.lean`).
+
+`scripts/task compare` judges each audited proof against its statement with
+`lake comparator`. A proof file cannot change that verdict.
 
 [docs/blueprint.md](docs/blueprint.md) gives the proof plan for the statements that are not
 yet proved. [docs/prior-art.md](docs/prior-art.md) records what other Lean projects prove in
