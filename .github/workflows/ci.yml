@@ -14,17 +14,44 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The build products that a run of the default branch saves and a pull request restores:
+  # the libraries of this project, and the two dependencies that the Mathlib cache does not
+  # hold. A dependency that is not in this list is built in each run. That is slow and sound.
+  BUILD_PATHS: |
+    .lake/build
+    .lake/packages/PrimeNumberTheoremAnd/.lake/build
+    .lake/packages/LeanArchitect/.lake/build
+
+# How the build cache stays sound.
+#
+# - Only a push to the default branch saves the build, and that run restores nothing. So
+#   each saved build was made from the sources of a merged commit, by the merged workflow.
+# - A pull request restores the newest of those builds. Lake does not trust the file times
+#   of a restored build. It computes a hash for each module from the text of the source,
+#   the hashes of the imports, the options and the toolchain. A module whose hash differs
+#   from the hash that its build recorded is built again.
+# - A module that Lake does not build again gives its recorded warnings again, so
+#   `lake build --wfail` still fails on them.
+# - The replay and the comparator read exports of the build of this run and give them to
+#   the kernel in a new process. A restored `.olean` file with a false proof fails there.
+# - GitHub keeps the caches of a pull request apart from the caches of the default branch.
+#   A pull request cannot write a cache that the run of the default branch or another pull
+#   request reads. A pull request can change this file, as before. A reviewer reads that
+#   change, and the run of the default branch builds the merged commit from the sources.
+
 jobs:
-  check:
+  # A pull request that changes no input of the build skips the replay jobs. A push to the
+  # default branch gets the full replay, with all of Mathlib.
+  scope:
     runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.replay.outputs.scope }}
     steps:
       - uses: actions/checkout@v7
         with:
           # `scripts/task kernel:scope` compares the branch with its base.
           fetch-depth: 0
-      # A pull request that changes no input of the build skips the replay. A push to the
-      # default branch gets the full replay, with all of Mathlib. The steps below are
-      # skipped by scope, and the job is never skipped, so `required` sees each failure.
       - name: Choose the replay
         id: replay
         env:
@@ -35,7 +62,7 @@ jobs:
           else
             scope=full
           fi
-          # An unknown word would skip each replay step.
+          # An unknown word would skip each replay job.
           case "$scope" in
             none | project | full) ;;
             *)
@@ -44,38 +71,103 @@ jobs:
               ;;
           esac
           echo "scope=$scope" >>"$GITHUB_OUTPUT"
+
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           auto-config: false
           use-mathlib-cache: true
+      - name: Restore the build of the default branch
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.BUILD_PATHS }}
+          # No build has this key: the commit of a pull request is never the commit of a
+          # push. The other keys take the newest build with the same toolchain, manifest
+          # and lakefile: first with the same vendored files, then with any.
+          key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-${{ hashFiles('vendor/**') }}-${{ github.sha }}
+          restore-keys: |
+            build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-${{ hashFiles('vendor/**') }}-
+            build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-
       - run: scripts/task check
+      # The save comes after the check, so a build that fails the check is never saved.
+      - name: Save the build of the default branch
+        if: github.event_name == 'push'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.BUILD_PATHS }}
+          key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-${{ hashFiles('vendor/**') }}-${{ github.sha }}
+
+  # The three verbs run at the same time, each in a job of its own. Each job builds what the
+  # restored build lacks, so no job waits for another job to build.
+  replay:
+    needs: scope
+    if: needs.scope.outputs.scope != 'none'
+    runs-on: ubuntu-latest
+    strategy:
+      # Each verb reports its own result.
+      fail-fast: false
+      matrix:
+        # compare: judge each audited proof against its statement.
+        # cheats: a judge that passes each proof also passes each cheat. This verb builds
+        #   the known cheats in copies of the project and fails when the judge passes one.
+        # kernel: replay the declarations through the kernel in a new process.
+        verb: [compare, cheats, kernel]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-mathlib-cache: true
+      - name: Restore the build of the default branch
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.BUILD_PATHS }}
+          key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-${{ hashFiles('vendor/**') }}-${{ github.sha }}
+          restore-keys: |
+            build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-${{ hashFiles('vendor/**') }}-
+            build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'lakefile.toml') }}-
       # `lake check` and `lake comparator` run in a bwrap sandbox. bwrap needs user
       # namespaces, and the Ubuntu image denies them to a program without a profile.
       - name: Install the sandbox for the replay
-        if: steps.replay.outputs.scope != 'none'
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Judge each audited proof against its statement
-        if: steps.replay.outputs.scope != 'none'
-        run: scripts/task compare
-      # A judge that passes each proof also passes each cheat. This step builds the known
-      # cheats in a copy of the project, and it fails when the comparator passes one.
-      - name: Require that the judge rejects each known cheat
-        if: steps.replay.outputs.scope != 'none'
-        run: scripts/task cheats
-      - name: Replay the project and what it depends on
-        if: steps.replay.outputs.scope == 'project'
-        run: scripts/task kernel:project
-      - name: Replay each declaration, Mathlib included
-        if: steps.replay.outputs.scope == 'full'
-        run: scripts/task kernel
+      # The cheat test copies the build of the project, and the other verbs build first.
+      - run: scripts/task build
+      # A pull request replays the project and what it depends on. A push to the default
+      # branch replays each declaration, Mathlib included.
+      - name: Run scripts/task ${{ matrix.verb }}
+        env:
+          VERB: ${{ matrix.verb == 'kernel' && needs.scope.outputs.scope == 'project' && 'kernel:project' || matrix.verb }}
+        run: scripts/task "$VERB"
 
   required:
     if: always()
-    needs: [check]
+    needs: [scope, check, replay]
     runs-on: ubuntu-latest
     steps:
+      # A replay job that was skipped must not count as a pass, except when the scope says
+      # that the change needs no replay. A matrix job passes only when each verb passed.
       - name: Fail unless every job passed
-        run: test "${{ needs.check.result }}" = "success"
+        env:
+          SCOPE: ${{ needs.scope.outputs.scope }}
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          REPLAY_RESULT: ${{ needs.replay.result }}
+        run: |
+          echo "scope: $SCOPE_RESULT, with the replay \"$SCOPE\""
+          echo "check: $CHECK_RESULT"
+          echo "replay: $REPLAY_RESULT"
+          test "$SCOPE_RESULT" = success
+          test "$CHECK_RESULT" = success
+          if [ "$SCOPE" = none ]; then
+            test "$REPLAY_RESULT" = skipped
+          else
+            test "$REPLAY_RESULT" = success
+          fi
