@@ -28,7 +28,7 @@ Last survey: 2026-12-11.
 | Brun's theorem | atlas-lean, `brun_twin_prime_reciprocal_series_summable` | Read |
 | Maynard–Tao prime clusters and bounded gaps, no numerical bound | formal-papers, `Nat.maynard_tao_admissible_prime_clusters` | Read |
 | Maynard's `M₁₀₅ > 4` and `M₅ > 2` | atlas-lean, `four_lt_maynardM_105`, `two_lt_maynardM_five` | Read |
-| Linear sieve of Iwaniec (1971) with the functions `F` and `f` | iwaniec-linear-sieve, `theorem1_full` | Listed |
+| Linear sieve of Iwaniec (1971) with the functions `F` and `f`, for a sequence `M` with `\|#M_d - y / d\| ≤ 1` only | iwaniec-linear-sieve, `theorem1_full` | Read |
 | Infinitely many primes `p` with `Ω (p - 2)` odd, by the method of Chen's theorem | formal-math, `Green64.green_64` | Listed |
 
 ## Not found
@@ -41,6 +41,9 @@ results. The search can miss a project.
 - A numerical bound for prime gaps without a hypothesis. atlas-lean states the bounds
   600, 246, 240 and 186 as targets.
 - The Barban–Davenport–Halberstam theorem.
+- The linear sieve of Jurkat and Richert for a general density and remainder. atlas-lean
+  states it as a target, `calzado_linear_sieve`. The iwaniec-linear-sieve result covers
+  sequences that behave like an interval.
 
 ## Sources
 
