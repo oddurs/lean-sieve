@@ -69,18 +69,19 @@ counts the members of `A` with no prime factor below `z`.
 
 | Node | State | Statement | Needs | Description | Source |
 |---|---|---|---|---|---|
-| L1 | planned | | | The functions `F` and `f`: continuous solutions of `(s F(s))' = f(s - 1)` and `(s f(s))' = F(s - 1)` with `F(s) = 2 e ^ γ / s` for `s ≤ 3` and `f(s) = 0` for `s ≤ 2`. Their values on `[1, 4]`, with `f(4) = e ^ γ log 3 / 2`. | Calculus in Mathlib |
+| L0 | proved | `FundamentalLemma` | | The fundamental lemma: for a sieve of dimension `κ` and `s = log D / log z ≥ 9 κ + 1`, the sifted sum is `X V (1 ± exp (9 κ - s) K ^ 10)` up to the remainder sum below `D`. | `LeanSieve/FundamentalLemma.lean`, from the beta sieve bounds in `vendor/formal-papers` |
+| L1 | proved | | | The functions `F` and `f`: continuous solutions of `(s F(s))' = f(s - 1)` and `(s f(s))' = F(s - 1)` with `F(s) = 2 e ^ γ / s` for `s ≤ 3` and `f(s) = 0` for `s ≤ 2`. The pair exists and is unique. `f(s) = 2 e ^ γ log (s - 1) / s` on `[2, 4]`, so `f(4) = e ^ γ log 3 / 2`. The bounds `F ≥ 1 ≥ f` are not proved. | `LeanSieve/LinearSieve/Functions.lean` |
 | L2 | planned | | | The beta sieve with `β = 2`: the weights are upper and lower Möbius weights with support below `D`. | The beta sieve weights of formal-papers |
-| L3 | planned | | L1, L2 | The theorem of Jurkat and Richert: for a sieve of dimension 1, `S ≤ X V(z) (F(s) + o(1)) + R` and `S ≥ X V(z) (f(s) - o(1)) - R`, with `s = log D / log z` and `R` the remainder sum to level `D`. | The fundamental lemma of formal-papers |
+| L3 | stated | `LinearSieve` | L0, L1, L2 | The linear sieve of Jurkat and Richert, in the form of Rosser and Iwaniec: for a sieve of dimension 1, `S ≤ X V (F(s) + C (log D) ^ (-1 / 6)) + R` for `s ≥ 1` and `S ≥ X V (f(s) - C (log D) ^ (-1 / 6)) - R` for `s ≥ 2`, with `s = log D / log z` and `R` the remainder sum to level `D`. | *Opera de Cribro*, Theorem 11.12, as Heath-Brown and Li quote it in arXiv:1504.00533 |
 
-The statement of L3 goes in `Challenge/` in its own pull request, after a source is read.
-atlas-lean states a form of L3 as the target `calzado_linear_sieve`.
+atlas-lean states another form of L3 as the target `calzado_linear_sieve`. That form has a
+sum hypothesis and a stronger error term. A proof of L3 here does not give that target.
 
 ### Stage 2: the three sums
 
 | Node | State | Statement | Needs | Description | Source |
 |---|---|---|---|---|---|
-| C1 | planned | | | The weighted inequality: the count of `p ≤ N` with `IsP2 (p + 2)` is at least `S(A, z) - (1 / 2) ∑ S(A_q, z) - (1 / 2) S(B, y) - O(N ^ (7 / 8))`. The sum is over the primes `z ≤ q < y`. `B` is the set of `p₁ p₂ p₃ - 2` with `z ≤ p₁ < y ≤ p₂ ≤ p₃` and `p₁ p₂ p₃ - 2 ≤ N`. | Elementary |
+| C1 | proved | | | The weighted inequality, for `1 < z ≤ y` and `N + 2 < y ^ 3`: the count of `p ≤ N` with `IsP2 (p + 2)` is at least `S - (1 / 2) ∑ S_q - (1 / 2) T - E`. The sum is over the primes `z ≤ q < y`. `T` counts the `p` with `p + 2 = p₁ p₂ p₃` and `z ≤ p₁ < y ≤ p₂ ≤ p₃`. `E` counts the `p` with `q ^ 2 ∣ p + 2` for such a `q`, and `E ≤ 2 (N + 2) / z`. | `LeanSieve/Chen/Weighted.lean` |
 | C2 | planned | | | The sieve for `A`: density `g(p) = 1 / (p - 1)` for odd `p`, `g(2) = 0`, dimension 1, and `V(z)` in terms of the twin prime constant and `log z`. | Mertens' theorem |
 | C3 | planned | | | The remainder sum for `A` to level `N ^ (1 / 2) / (log N) ^ B` is `O(N / (log N) ^ 3)`. | Bombieri–Vinogradov of formal-papers |
 | C4 | planned | | L3, C2, C3 | Lower bound for `S(A, z)` with `f(4)`. | |
@@ -101,8 +102,6 @@ constant then depend on `N`, so each estimate of stage 2 must be uniform in `N`.
 
 ### Open questions
 
-- formal-papers and this project use the same Lean and Mathlib versions. The way to use
-  its files, a Lake dependency or a copy, is not chosen.
 - C6 is the node with the highest risk. The estimate for the products `p₁ p₂ p₃` is not
   the Bombieri–Vinogradov theorem as formal-papers states it.
 

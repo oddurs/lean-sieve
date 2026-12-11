@@ -53,3 +53,5 @@ example (F f : ℝ → ℝ) (h : Challenge.IsLinearSievePair F f) (s : ℝ) (hs 
     HasDerivAt (fun u => u * f u) (2 * Real.exp Real.eulerMascheroniConstant / (s - 1)) s := by
   have := h.2.2.2.2.2 s hs
   rwa [h.2.2.1 (s - 1) (by linarith) (by linarith)] at this
+-- A pair exists, so a statement about all pairs is not empty.
+example : ∃ F f : ℝ → ℝ, Challenge.IsLinearSievePair F f := LeanSieve.LinearSieve.exists_pair

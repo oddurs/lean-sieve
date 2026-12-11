@@ -30,9 +30,12 @@ Notation in the comments: `X` is `totalMass`, `P` is `prodPrimes`, `g` is `nu`,
   and the error term `O (exp (-s) * (log D) ^ (-1 / 3))`. A. Calzado, INTEGERS 26 (2026),
   A117, Lemma 5, repeats that form.
 
-The two error terms differ. This file states the weaker error term. The first source sums
-the remainder over `d ≤ D`, and the second source over `d < D`. This file sums over `d ≤ D`,
-which is the weaker statement.
+The two error terms differ. This file states the weaker error term. The first source
+takes sieve weights with support in `d ≤ D`. The second source sums the remainder over
+`d < D`. This file sums over `d ≤ D`, which is the weaker statement.
+
+This file assumes the product bound for all `2 ≤ w ≤ y`. That hypothesis is at least as
+strong as the hypothesis of the first source.
 -/
 
 @[expose] public noncomputable section

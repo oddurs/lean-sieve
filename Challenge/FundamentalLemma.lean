@@ -19,7 +19,8 @@ Notation in the comments: `X` is `totalMass`, `P` is `prodPrimes`, `g` is `nu`,
 Reference: J. Friedlander and H. Iwaniec, *Opera de Cribro*, Corollary 6.10, as
 D. R. Heath-Brown and X. Li quote it in *Almost prime triples and Chen's theorem*,
 arXiv:1504.00533, Section 2.2. That text gives the error factor as `1 + O(exp (-s))`.
-This statement gives the constant.
+This statement gives the constant. That text has the range `s ≥ 1`. This statement covers
+`s ≥ 9 * κ + 1` only.
 -/
 
 @[expose] public noncomputable section
