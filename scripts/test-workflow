@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 # Tests for the commit-msg hook, `scripts/agent start`, `scripts/agent land`,
-# `scripts/agent scratch`, `scripts/agent pr`, the hooks, `scripts/check-blueprint`,
+# `scripts/agent scratch`, `scripts/agent pr`, `scripts/agent sync`, `scripts/agent queue`,
+# the hooks, `scripts/check-blueprint`,
 # `scripts/prior-art` and the verbs `kernel:scope` and `compare` of `scripts/task`.
 # They run against a scratch clone with a bare origin, so they touch no real remote.
 
@@ -964,6 +965,349 @@ refute "pr refuses --body-file without a path" run_pr scripts/agent pr --body-fi
 refute "pr refuses an argument that it does not know" run_pr scripts/agent pr --bodyfile "$prs/body.md"
 refute "a refused run pushes nothing" pushed feat/refused
 refute "a refused run calls no gh command" test -s "$prs/gh/log"
+
+echo "agent land: the wait for the pull request head"
+# This section builds its own origin, primary checkout and stub, and the two sections after
+# it use them. The stub stands in for gh and keeps each pull request in a directory
+# $GH_STUB_DIR/pr/<number>. It reads the head commit from the bare origin. After a push it
+# shows the head before the push for `lag` more answers, as GitHub does for some seconds.
+# A merge adds a squash commit to the default branch of origin.
+flow=$tmp/flow
+mkdir -p "$flow/bin" "$flow/gh/pr"
+cat >"$flow/bin/gh" <<'STUB'
+#!/bin/sh
+set -eu
+dir=$GH_STUB_DIR
+origin=$dir/../origin.git
+printf '%s\n' "$*" >>"$dir/log"
+# Print the directory of the pull request with the number or the branch $1.
+find_pr() {
+  for pr in "$dir"/pr/*; do
+    [ -d "$pr" ] || continue
+    if [ "${pr##*/}" = "$1" ] || [ "$(cat "$pr/branch")" = "$1" ]; then
+      printf '%s\n' "$pr"
+      return 0
+    fi
+  done
+  echo "no pull requests found" >&2
+  return 1
+}
+# Print the head commit that the pull request in the directory $1 shows.
+head_of() {
+  if [ -f "$1/head" ]; then
+    cat "$1/head"
+    return 0
+  fi
+  now=$(git --git-dir="$origin" rev-parse "refs/heads/$(cat "$1/branch")")
+  lag=$(cat "$1/lag")
+  if [ "$(cat "$1/shown")" != "$now" ] && [ "$lag" -gt 0 ]; then
+    echo "$((lag - 1))" >"$1/lag"
+  else
+    echo "$now" >"$1/shown"
+  fi
+  cat "$1/shown"
+}
+case "$1 $2" in
+  "pr view")
+    pr=$(find_pr "$3")
+    printf '%s\n' "${pr##*/}" "$(cat "$pr/state")" "$(head_of "$pr")" "$(cat "$pr/branch")" \
+      "https://example.invalid/pull/${pr##*/}"
+    ;;
+  "run list")
+    printf 'completed\tsuccess\t1\thttps://example.invalid/runs/1\tCI\n'
+    ;;
+  "pr merge")
+    pr=$(find_pr "$3")
+    for last in "$@"; do :; done
+    if [ -f "$pr/merge-fails" ] || [ "$last" != "$(head_of "$pr")" ]; then
+      echo "the merge was refused" >&2
+      exit 1
+    fi
+    # The branch holds the default branch after the rebase, so its tree is the merged tree.
+    commit=$(git --git-dir="$origin" -c user.name=stub -c user.email=stub@example.invalid \
+      commit-tree "$last^{tree}" -p refs/heads/main -m "feat: squash of #${pr##*/}")
+    git --git-dir="$origin" update-ref refs/heads/main "$commit"
+    echo "$last" >"$pr/head"
+    git --git-dir="$origin" update-ref -d "refs/heads/$(cat "$pr/branch")"
+    echo MERGED >"$pr/state"
+    ;;
+  *)
+    echo "gh stub: unexpected call: $*" >&2
+    exit 1
+    ;;
+esac
+STUB
+chmod +x "$flow/bin/gh"
+: >"$flow/gh/log"
+
+git init -q --bare "$flow/origin.git"
+git init -q -b main "$flow/repo"
+cd "$flow/repo"
+git config user.name test
+git config user.email test@example.invalid
+mkdir -p scripts
+cp "$root/scripts/agent" scripts/agent
+printf '%s\n' "module" "" "public import LeanSieve.Alpha" "public import LeanSieve.Omega" >LeanSieve.lean
+echo "notes of the base" >notes.txt
+git add -A
+git commit -q -m "chore: initial commit"
+git remote add origin "$flow/origin.git"
+git push -q -u origin main
+git remote set-head origin main
+# A second clone moves the default branch and makes a commit that no branch of the test holds.
+git clone -q "$flow/origin.git" "$flow/other"
+git -C "$flow/other" config user.name other
+git -C "$flow/other" config user.email other@example.invalid
+# flow_main <command>... runs the command in the second clone, then commits and pushes the
+# result to the default branch of origin.
+flow_main() {
+  git -C "$flow/other" checkout -q main
+  git -C "$flow/other" pull -q origin main
+  (cd "$flow/other" && "$@")
+  git -C "$flow/other" add -A
+  git -C "$flow/other" commit -q -m "chore: change the default branch"
+  git -C "$flow/other" push -q origin main
+}
+# add_import <module>... adds an import line for each module after the first line of the
+# list. Each branch adds its lines in that place, so two branches conflict there.
+add_import() {
+  for module in "$@"; do
+    sed "s/^public import LeanSieve.Alpha\$/&\\
+public import LeanSieve.$module/" LeanSieve.lean >LeanSieve.lean.new
+    mv LeanSieve.lean.new LeanSieve.lean
+  done
+}
+add_note() { echo "$1" >>notes.txt; }
+# flow_case <number> <slug> starts feat/<slug> with one pushed commit that adds <slug>.txt.
+# The stub then holds the open pull request <number> for the branch.
+flow_case() {
+  cd "$flow/repo"
+  git fetch -q origin
+  [ "$(git symbolic-ref --short HEAD)" = main ] && git merge -q --ff-only origin/main
+  scripts/agent start "feat/$2" >/dev/null 2>&1
+  wt=$flow/.worktrees/repo/feat/$2
+  cd "$wt"
+  echo "$2" >"$2.txt"
+  git add -A
+  git commit -q -m "feat: add $2"
+  git push -q -u origin "feat/$2"
+  mkdir -p "$flow/gh/pr/$1"
+  echo OPEN >"$flow/gh/pr/$1/state"
+  echo "feat/$2" >"$flow/gh/pr/$1/branch"
+  echo 0 >"$flow/gh/pr/$1/lag"
+  git rev-parse HEAD >"$flow/gh/pr/$1/shown"
+  : >"$flow/gh/log"
+}
+# flow_commit <message> <command>... runs the command in $wt and commits the result.
+flow_commit() {
+  message=$1
+  shift
+  (cd "$wt" && "$@" && git add -A && git commit -q -m "$message")
+}
+# flow_agent [<name>=<value>...] <command>... runs scripts/agent in $wt with the stub.
+flow_agent() {
+  (cd "$wt" && env PATH="$flow/bin:$PATH" GH_STUB_DIR="$flow/gh" AGENT_LAND_INTERVAL=0 "$@") \
+    >"$flow/out" 2>&1
+}
+flow_said() { grep -q -- "$1" "$flow/out"; }
+flow_merged() { grep -q "^pr merge $1 " "$flow/gh/log"; }
+flow_origin() { git --git-dir="$flow/origin.git" rev-parse "refs/heads/$1"; }
+flow_same() { [ "$1" = "$2" ]; }
+in_rebase() { test -d "$(git -C "$wt" rev-parse --absolute-git-dir)/rebase-merge"; }
+
+# A push just before the command: local HEAD is the remote branch, and the pull request
+# still shows the commit before the push.
+flow_case 11 lag-before
+flow_commit "feat: extend lag-before" add_note "lag-before"
+git push -q origin feat/lag-before
+local_id=$(git rev-parse HEAD)
+echo 5 >"$flow/gh/pr/11/lag"
+expect "lands when the pull request shows a push of a moment ago some answers late" \
+  flow_agent scripts/agent land
+expect "says that the pull request does not show local HEAD yet" \
+  flow_said "the pull request does not show $local_id yet. Waiting."
+expect "merges local HEAD after the wait" \
+  grep -qx "pr merge 11 --squash --match-head-commit $local_id" "$flow/gh/log"
+expect "asks for the head until it is local HEAD" flow_same "$(cat "$flow/gh/pr/11/lag")" 0
+
+# The push of the command itself: the pull request still shows the commit that the push replaced.
+flow_case 12 lag-after
+old_id=$(git rev-parse HEAD)
+flow_main add_note "lag-after moves the default branch"
+echo 3 >"$flow/gh/pr/12/lag"
+expect "lands when the pull request shows its own push some answers late" flow_agent scripts/agent land
+expect "says that it waits after its own push" flow_said "yet. Waiting."
+refute "does not merge the commit that the push replaced" \
+  grep -q -- "--match-head-commit $old_id\$" "$flow/gh/log"
+expect "merges after its own push" flow_merged 12
+
+# A rebase and a push by hand: the pull request shows a commit that the branch held before.
+flow_case 13 lag-rebased
+flow_main add_note "lag-rebased moves the default branch"
+git fetch -q origin
+git rebase -q origin/main
+git push -q --force-with-lease origin feat/lag-rebased
+echo 5 >"$flow/gh/pr/13/lag"
+expect "lands when the pull request shows the commit that a rebase replaced" \
+  flow_agent scripts/agent land
+expect "says that it waits for the commit of the rebase" flow_said "yet. Waiting."
+
+flow_case 14 lag-never
+flow_commit "feat: extend lag-never" add_note "lag-never"
+git push -q origin feat/lag-never
+local_id=$(git rev-parse HEAD)
+echo 1000000 >"$flow/gh/pr/14/lag"
+refute "stops when the pull request never shows local HEAD" \
+  flow_agent AGENT_LAND_HEAD_TIMEOUT=0 scripts/agent land
+expect "the stop names the limit and the variable that sets it" \
+  flow_said "did not show local HEAD in 0 s, so nothing was merged.*AGENT_LAND_HEAD_TIMEOUT"
+expect "the stop prints the commit that the pull request shows" flow_said "pull request head: $(cat "$flow/gh/pr/14/shown")"
+expect "the stop prints local HEAD" flow_said "local HEAD: $local_id"
+refute "does not merge a pull request that never shows local HEAD" flow_merged 14
+refute "refuses a limit that is not a number" flow_agent AGENT_LAND_HEAD_TIMEOUT=soon scripts/agent land
+echo 0 >"$flow/gh/pr/14/lag"
+expect "lands on the next run, when the pull request shows local HEAD" flow_agent scripts/agent land
+
+# The pull request shows a commit of another person. No wait can help.
+flow_case 15 foreign
+git -C "$flow/other" checkout -q -b feat/someone-else origin/main
+echo theirs >"$flow/other/theirs.txt"
+git -C "$flow/other" add -A
+git -C "$flow/other" commit -q -m "feat: add theirs"
+git -C "$flow/other" push -q origin feat/someone-else
+foreign_id=$(git -C "$flow/other" rev-parse HEAD)
+git fetch -q origin
+echo "$foreign_id" >"$flow/gh/pr/15/head"
+refute "refuses when the pull request head is a commit that the branch does not hold" \
+  flow_agent scripts/agent land
+expect "says that the branch does not hold the commit" flow_said "a commit that feat/foreign does not hold"
+expect "prints the foreign commit id" flow_said "pull request head: $foreign_id"
+refute "does not wait for a foreign commit" flow_said "Waiting"
+refute "does not merge a foreign commit" flow_merged 15
+echo 0123456789012345678901234567890123456789 >"$flow/gh/pr/15/head"
+refute "refuses when the pull request head is a commit that the repository does not have" \
+  flow_agent scripts/agent land
+refute "does not wait for an unknown commit" flow_said "Waiting"
+
+echo "agent sync: a conflict in the import list"
+# The usual conflict: the default branch and the branch each add import lines in one place.
+flow_case 21 imports
+flow_commit "feat: import Gamma and Beta" add_import Gamma Beta
+flow_main add_import Beta
+flow_main add_import Delta
+expect "sync resolves a conflict that is only in the import list" flow_agent scripts/agent sync
+expect "says that it resolved an import conflict" \
+  flow_said "resolved a conflict in the import list of LeanSieve.lean"
+refute "leaves no rebase in progress" in_rebase
+expect "keeps the import lines of both sides, sorted, each one time" flow_same "$(cat LeanSieve.lean)" \
+  "$(printf '%s\n' "module" "" "public import LeanSieve.Alpha" "public import LeanSieve.Beta" \
+    "public import LeanSieve.Delta" "public import LeanSieve.Gamma" "public import LeanSieve.Omega")"
+expect "the branch holds the default branch after the sync" git merge-base --is-ancestor origin/main HEAD
+expect "the tree is clean after the sync" test -z "$(git status --porcelain)"
+expect "keeps the other file of the commit" test -f imports.txt
+expect "a second sync changes nothing" flow_agent scripts/agent sync
+refute "the second sync resolves nothing" flow_said "resolved a conflict"
+
+# Two commits of the branch each conflict in the import list.
+flow_case 22 imports-twice
+flow_commit "feat: import Kappa" add_import Kappa
+flow_commit "feat: import Iota" add_import Iota
+flow_main add_import Eta
+expect "sync resolves a conflict in each commit of the branch" flow_agent scripts/agent sync
+expect "resolves two conflicts" test "$(grep -c "resolved a conflict in the import list" "$flow/out")" = 2
+expect "keeps the import lines of both commits" test "$(grep -c -e Kappa -e Iota -e Eta LeanSieve.lean)" = 3
+refute "leaves no conflict marker" grep -q -e '^<<<<<<<' -e '^=======' -e '^>>>>>>>' LeanSieve.lean
+
+# With the conflict style diff3, git also writes the lines of the common base in a conflict.
+flow_case 25 imports-diff3
+flow_commit "feat: import Nu" add_import Nu
+flow_main add_import Xi
+git config merge.conflictStyle diff3
+expect "sync resolves an import conflict that shows the common base" flow_agent scripts/agent sync
+expect "keeps the import lines of both sides and no marker" flow_same \
+  "$(grep -c -e Nu -e Xi LeanSieve.lean) $(grep -c -e '^<<<<<<<' -e '^|||||||' -e '^=======' -e '^>>>>>>>' LeanSieve.lean)" "2 0"
+expect "keeps each import line one time" test -z "$(sort LeanSieve.lean | uniq -d)"
+
+# A conflict in the same file that is not in the import list.
+flow_case 23 not-imports
+flow_commit "feat: change the first line" sed -i.bak 's/^module$/module -- ours/' LeanSieve.lean
+flow_main sed -i.bak 's/^module$/module -- theirs/' LeanSieve.lean
+refute "sync stops on a conflict in LeanSieve.lean outside the import list" flow_agent scripts/agent sync
+expect "says how to continue" flow_said "git rebase --continue"
+refute "does not say that it resolved the conflict" flow_said "resolved a conflict"
+expect "leaves the rebase for the person" in_rebase
+expect "leaves the conflict markers in the file" grep -q '^<<<<<<<' LeanSieve.lean
+git rebase --abort
+
+# A conflict in the import list and a conflict in another file.
+flow_case 24 two-files
+flow_commit "feat: import Lambda and add a note" sh -c 'echo ours >>notes.txt
+  sed "s/^public import LeanSieve.Alpha\$/&\\
+public import LeanSieve.Lambda/" LeanSieve.lean >new && mv new LeanSieve.lean'
+flow_main sh -c 'echo theirs >>notes.txt
+  sed "s/^public import LeanSieve.Alpha\$/&\\
+public import LeanSieve.Mu/" LeanSieve.lean >new && mv new LeanSieve.lean'
+refute "sync stops when another file has a conflict also" flow_agent scripts/agent sync
+refute "does not resolve the import list when another file has a conflict" flow_said "resolved a conflict"
+expect "leaves the conflict markers in the import list" grep -q '^<<<<<<<' LeanSieve.lean
+expect "leaves the rebase for the person" in_rebase
+git rebase --abort
+
+echo "agent queue"
+# Three pull requests each add an import line in the same place. Each one conflicts with
+# the merge before it, so the queue must rebase, resolve, push and wait for the head.
+flow_queue() {
+  (cd "$flow/repo" && env PATH="$flow/bin:$PATH" GH_STUB_DIR="$flow/gh" AGENT_LAND_INTERVAL=0 \
+    scripts/agent queue "$@") >"$flow/out" 2>&1
+}
+for entry in "31 Rho" "32 Pi" "33 Sigma"; do
+  flow_case "${entry% *}" "queue-${entry% *}"
+  flow_commit "feat: import ${entry#* }" add_import "${entry#* }"
+  git push -q origin "feat/queue-${entry% *}"
+  # Two answers go to the questions before the push, and two more make the command wait.
+  echo 4 >"$flow/gh/pr/${entry% *}/lag"
+done
+: >"$flow/gh/log"
+expect "queue lands three pull requests that conflict in the import list" flow_queue 32 31 33
+# The queue removed the directory that this shell was in.
+cd "$flow"
+expect "merges in the given order" flow_same \
+  "$(sed -n 's/^pr merge \([0-9]*\) .*/\1/p' "$flow/gh/log" | paste -s -d ' ' -)" "32 31 33"
+expect "prints the pull requests that landed" flow_said "queue: landed: #32 #31 #33\$"
+expect "resolves the import conflict of the second and the third" \
+  test "$(grep -c "resolved a conflict in the import list" "$flow/out")" = 2
+expect "waits for the head after each push" flow_said "yet. Waiting."
+expect "the default branch holds the import lines of the three, sorted" flow_same \
+  "$(git --git-dir="$flow/origin.git" show main:LeanSieve.lean | grep -e Rho -e Pi -e Sigma | paste -s -d ' ' -)" \
+  "public import LeanSieve.Pi public import LeanSieve.Rho public import LeanSieve.Sigma"
+refute "removes each worktree" test -e "$flow/.worktrees/repo/feat/queue-31"
+expect "the primary checkout is at the default branch of origin" \
+  flow_same "$(git -C "$flow/repo" rev-parse main)" "$(flow_origin main)"
+
+for number in 41 42 43; do
+  flow_case "$number" "stop-$number"
+done
+: >"$flow/gh/pr/42/merge-fails"
+: >"$flow/gh/log"
+refute "queue fails when a pull request does not land" flow_queue 41 42 43
+expect "prints the pull requests that landed before the stop" flow_said "queue: landed: #41\$"
+expect "names the pull request that stopped the queue" flow_said "pull request #42 did not land"
+expect "prints the pull requests that it did not start" flow_said "queue: not started: #43\$"
+expect "lands the pull request before the stop" flow_merged 41
+refute "does not land a pull request after the stop" flow_merged 43
+expect "keeps the worktree of the pull request that did not land" test -d "$flow/.worktrees/repo/feat/stop-42"
+rm "$flow/gh/pr/42/merge-fails"
+expect "the queue lands the rest on the next run" flow_queue 42 43
+expect "the next run prints the two" flow_said "queue: landed: #42 #43\$"
+
+flow_case 51 refusals
+: >"$flow/gh/log"
+refute "queue refuses to run without a number" flow_queue
+refute "queue refuses an argument that is not a number" flow_queue 51 feat/refusals
+expect "names the argument that is not a number" flow_said "'feat/refusals' is not a number"
+refute "queue refuses to run in a worktree" flow_agent scripts/agent queue 51
+expect "names the primary checkout" flow_said "Run it in $(cd "$flow/repo" && pwd -P)"
+refute "a refused queue calls no gh command" test -s "$flow/gh/log"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-workflow: $failures failure(s)" >&2
