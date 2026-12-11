@@ -59,6 +59,8 @@ case "${1:-}" in
   build)
     lake build
     ;;
+  # Not part of `check`: the replay of Mathlib takes minutes, and each hook runs `check`.
+  # CI runs this verb as its own step.
   kernel)
     kernel_check
     ;;
@@ -67,7 +69,6 @@ case "${1:-}" in
     "$0" lint
     "$0" test
     "$0" build
-    "$0" kernel
     ;;
   *) usage ;;
 esac

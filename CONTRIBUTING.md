@@ -38,11 +38,12 @@ The body says why the change exists. A commit message does not credit a tool.
 | `scripts/task lint` | Checks statement-file imports, then builds with warnings as errors |
 | `scripts/task test` | Runs the audit and the workflow tests |
 | `scripts/task build` | Builds every library |
-| `scripts/task kernel` | Replays every declaration through the kernel in a new process |
 | `scripts/task check` | All of the above |
+| `scripts/task kernel` | Replays every declaration through the kernel in a new process |
 
 `scripts/task kernel` runs `lake check`. The command exports the default targets and their
-imports, Mathlib included, and replays the export. The replay takes about 4 minutes. On
+imports, Mathlib included, and replays the export. The replay takes about 4 minutes, so
+`check` and the hooks do not run it. CI runs it on each pull request. On
 Linux the command needs `bwrap` (package `bubblewrap`). On other systems the replay runs
 without the sandbox, and CI runs the sandboxed check.
 
