@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-# Tests for the commit-msg hook and for `scripts/agent start`.
+# Tests for the commit-msg hook, `scripts/agent start`, the hooks, `scripts/check-blueprint`
+# and `scripts/prior-art`.
 # They run against a scratch clone with a bare origin, so they touch no real remote.
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -29,6 +30,126 @@ refute() {
   shift
   if "$@" >/dev/null 2>&1; then fail "$description"; else pass "$description"; fi
 }
+
+echo "check-blueprint"
+check=$root/scripts/check-blueprint
+# A small plan that the check accepts. Each test changes one fact of it.
+plan_header='| Node | State | Statement | Needs | Description | Source |
+|---|---|---|---|---|---|'
+good_plan="$plan_header
+| A1 | proved | | | A lemma. | \`A.lean\` |
+| A2 | proved | \`Foo\` | A1 | The first statement. | \`A.lean\` |
+| A3 | planned | | A2 | A later lemma. | A book |
+| A4 | stated | Bar | A3, A1 | The second statement. | |"
+good_audit='audit Challenge.Foo by Proofs.foo'
+# plan_case <name> <plan> <audit> builds the scratch directory $tmp/plan/<name>.
+plan_case() {
+  dir=$tmp/plan/$1
+  mkdir -p "$dir/docs" "$dir/Challenge"
+  printf '%s\n' "# Plan" "" "$2" >"$dir/docs/blueprint.md"
+  printf '%s\n' "$3" >"$dir/Audit.lean"
+  printf '%s\n' "def Foo : Prop :=" "  True" "def Bar : Prop :=" "  True" \
+    >"$dir/Challenge/Basic.lean"
+}
+# A test passes only when the check fails with the expected message. A check that
+# fails for another reason would hide a broken rule.
+rejects() {
+  description=$1
+  pattern=$2
+  plan_case case "$3" "$4"
+  if "$check" "$tmp/plan/case" >"$tmp/plan/out" 2>&1; then
+    fail "$description (the check passed)"
+  elif grep -q -- "$pattern" "$tmp/plan/out"; then
+    pass "$description"
+  else
+    fail "$description (the message did not match: $pattern)"
+  fi
+  rm -rf "$tmp/plan/case"
+}
+swap() { printf '%s\n' "$good_plan" | sed "$1"; }
+
+expect "accepts the plan of this repository" "$check"
+plan_case good "$good_plan" "$good_audit"
+expect "accepts a correct plan" "$check" "$tmp/plan/good"
+expect "accepts the same plan a second time" "$check" "$tmp/plan/good"
+rejects "rejects a need for an id that does not exist" "A3 needs A9, and no node has the id A9" \
+  "$(swap 's/| A2 | A later/| A9 | A later/')" "$good_audit"
+rejects "rejects a duplicate id" "the id A1 is already the id of the node at" \
+  "$(swap 's/^| A3 /| A1 /')" "$good_audit"
+rejects "rejects a state that is not one of the three words" 'A3 has the state "done"' \
+  "$(swap 's/| planned |/| done |/')" "$good_audit"
+rejects "rejects a proved statement without an audit line" \
+  'A2 is proved, and Audit.lean has no line "audit Challenge.Foo by' \
+  "$good_plan" "-- audit Challenge.Foo by Proofs.foo"
+rejects "rejects an audit line that no node names" \
+  "Challenge.Baz has an audit line, and no proved node names it" \
+  "$good_plan" "$good_audit
+audit Challenge.Baz by Proofs.baz"
+rejects "rejects an audit line for a node that is not proved" \
+  "Challenge.Bar has an audit line, and no proved node names it" \
+  "$good_plan" "$good_audit
+audit Challenge.Bar by Proofs.bar"
+rejects "rejects a proved node that needs a node that is not proved" \
+  "A4 is proved, and it needs A3, which is planned" \
+  "$(swap 's/| stated |/| proved |/')" "$good_audit
+audit Challenge.Bar by Proofs.bar"
+rejects "rejects a stated node without a statement" "A4 is stated, and its Statement cell is empty" \
+  "$(swap 's/| Bar |/| |/')" "$good_audit"
+rejects "rejects a planned node that names a statement" "A4 is planned, and it names the statement Bar" \
+  "$(swap 's/| stated |/| planned |/')" "$good_audit"
+rejects "rejects a statement that Challenge/ does not define" \
+  "A4 names the statement Qux, and no file in Challenge/ defines it" \
+  "$(swap 's/| Bar |/| Qux |/')" "$good_audit"
+rejects "rejects a statement that two nodes name" "A4 names the statement Foo, and A2 names it also" \
+  "$(swap 's/| Bar |/| Foo |/')" "$good_audit"
+rejects "rejects a row with a missing cell" "the row has 5 cells" \
+  "$(swap 's/| A book |/|/')" "$good_audit"
+rejects "rejects a table row whose id is malformed" '"a3" is not a node id' \
+  "$(swap 's/^| A3 /| a3 /')" "$good_audit"
+rejects "rejects a need that is not an id" 'A3 needs "Mertens"' \
+  "$(swap 's/| A2 | A later/| A2, Mertens | A later/')" "$good_audit"
+rejects "rejects a plan without a node" "the file has no node" "$plan_header" ""
+refute "fails when the directory has no plan" "$check" "$tmp"
+
+echo "prior-art"
+# A stub stands in for gh, so the test needs no login and no network.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/gh" <<'STUB'
+#!/bin/sh
+set -eu
+if [ "$1" = auth ]; then
+  [ -z "${GH_STUB_NO_AUTH:-}" ] || exit 1
+  exit 0
+fi
+printf '%s\t%s\n' \
+  google-deepmind/formal-papers PaperLib/Sieve/Beta.lean \
+  someone/fork Mathlib/NumberTheory/SelbergSieve.lean \
+  someone/fork .lake/packages/mathlib/Mathlib/Data/Nat.lean \
+  other/project Sieve/Mathlib.lean \
+  other/project Sieve/Beta.lean
+STUB
+chmod +x "$tmp/bin/gh"
+prior_art() { PATH="$tmp/bin:$PATH" "$root/scripts/prior-art" "$@"; }
+prior_art beta >"$tmp/prior-art.out" 2>/dev/null || fail "prior-art exits zero"
+expect "names a project of the survey that is among the hits" \
+  grep -q "^  google-deepmind/formal-papers: 1 file(s)$" "$tmp/prior-art.out"
+expect "names a project of the survey that is not among the hits" \
+  grep -q "^  facebookresearch/atlas-lean: no hit$" "$tmp/prior-art.out"
+expect "groups the hits by repository with a count" grep -q "^other/project (2)$" "$tmp/prior-art.out"
+refute "removes the copies of Mathlib" grep -q "someone/fork" "$tmp/prior-art.out"
+expect "counts the removed hits" grep -q "2 of 5 hit(s) removed" "$tmp/prior-art.out"
+refute "fails without a term" prior_art
+refute "fails when gh is not authenticated" env GH_STUB_NO_AUTH=1 PATH="$tmp/bin:$PATH" \
+  "$root/scripts/prior-art" beta
+# An empty directory as PATH: the script must report the absence of gh before it needs another tool.
+mkdir -p "$tmp/nogh"
+if PATH="$tmp/nogh" "$root/scripts/prior-art" beta >"$tmp/nogh.out" 2>&1; then
+  fail "fails when gh is not installed"
+elif grep -q "gh is not installed" "$tmp/nogh.out"; then
+  pass "fails when gh is not installed"
+else
+  fail "fails when gh is not installed (the message did not match)"
+fi
 
 echo "commit-msg hook"
 hook=$root/.githooks/commit-msg

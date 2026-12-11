@@ -1,0 +1,122 @@
+#!/bin/sh
+set -eu
+# Search GitHub for Lean code that mentions each term, and group the hits by repository.
+# The project twice chose a target that another Lean project had already proved.
+# CI does not run this script: it needs a GitHub login and the network.
+
+# Code search allows 10 requests per minute for one login.
+pause=7
+limit=100
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: scripts/prior-art [-n <limit>] <term> [<term> ...]
+  Each <term> is one GitHub code search query: a name, or several words.
+  Quote a phrase inside the term: scripts/prior-art '"fundamental lemma" sieve'
+  -n <limit>  the most hits to fetch for one term, from 1 to 100 (default 100)
+USAGE
+  exit 2
+}
+
+die() {
+  printf '%s\n' "prior-art: error: $*" >&2
+  exit 1
+}
+
+while getopts n: opt; do
+  case "$opt" in
+    n) limit=$OPTARG ;;
+    *) usage ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ "$#" -gt 0 ] || usage
+case "$limit" in
+  '' | *[!0-9]*) die "the limit '$limit' is not a number" ;;
+esac
+# One request returns 100 hits at most, and the pause assumes one request for each term.
+if [ "$limit" -lt 1 ] || [ "$limit" -gt 100 ]; then
+  die "the limit must be from 1 to 100"
+fi
+
+command -v gh >/dev/null 2>&1 ||
+  die "gh is not installed. Install the GitHub CLI: https://cli.github.com"
+gh auth status >/dev/null 2>&1 ||
+  die "gh is not authenticated. Run: gh auth login"
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+sources_file=$root/docs/prior-art.md
+[ -f "$sources_file" ] || die "$sources_file does not exist"
+# The projects that the survey has read: each GitHub link in the "Sources" section.
+sources=$(awk '
+  /^## / { inside = ($0 == "## Sources") }
+  inside && match($0, /github\.com\/[^\/)]+\/[^\/) ]+/) {
+    print substr($0, RSTART + length("github.com/"), RLENGTH - length("github.com/"))
+  }' "$sources_file")
+[ -n "$sources" ] || die "found no GitHub link in the Sources section of $sources_file"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/hits"
+
+tab=$(printf '\t')
+first=1
+truncated=''
+for term in "$@"; do
+  if [ "$first" -eq 0 ]; then
+    sleep "$pause"
+  fi
+  first=0
+  printf '%s\n' "prior-art: searching Lean code for: $term" >&2
+  gh search code "$term language:Lean" --limit "$limit" --json repository,path \
+    --jq '.[] | [.repository.nameWithOwner, .path] | @tsv' >"$tmp/one" ||
+    die "the search for '$term' failed. If GitHub reports a rate limit, wait one minute and run the script again."
+  if [ "$(wc -l <"$tmp/one")" -ge "$limit" ]; then
+    truncated="$truncated  $term
+"
+  fi
+  # A tab cannot occur in a repository name or in a search result path, so it is a safe separator.
+  while IFS="$tab" read -r repository path; do
+    printf '%s\t%s\t%s\n' "$repository" "$path" "$term"
+  done <"$tmp/one" >>"$tmp/hits"
+done
+
+# A copy of Mathlib says nothing about another project. Match the path component, so
+# that a path such as `MyMathlib/` or `Mathlib.lean` stays.
+awk -F '\t' '$2 !~ /(^|\/)Mathlib\//' "$tmp/hits" >"$tmp/kept"
+total=$(wc -l <"$tmp/hits" | tr -d ' ')
+kept=$(wc -l <"$tmp/kept" | tr -d ' ')
+sort -u -o "$tmp/kept" "$tmp/kept"
+# One file can match several terms. Join the terms of each file on one line.
+awk -F '\t' '
+  { key = $1 "\t" $2 }
+  key != last { if (NR > 1) print last "\t" terms; last = key; terms = $3; next }
+  { terms = terms "; " $3 }
+  END { if (NR > 0) print last "\t" terms }' "$tmp/kept" >"$tmp/files"
+files=$(wc -l <"$tmp/files" | tr -d ' ')
+
+echo "Projects of docs/prior-art.md among the hits:"
+printf '%s\n' "$sources" | while IFS= read -r project; do
+  count=$(awk -F '\t' -v project="$project" 'tolower($1) == tolower(project)' "$tmp/files" | wc -l | tr -d ' ')
+  if [ "$count" -gt 0 ]; then
+    printf '  %s: %s file(s)\n' "$project" "$count"
+  else
+    printf '  %s: no hit\n' "$project"
+  fi
+done
+
+echo
+echo "Hits by repository ($files file(s); $((total - kept)) of $total hit(s) removed as copies of Mathlib):"
+# Put the repository with the most files first.
+awk -F '\t' '{ n[$1]++ } END { for (r in n) print n[r] "\t" r }' "$tmp/files" |
+  sort -t "$tab" -k1,1nr -k2,2 |
+  while IFS="$tab" read -r count repository; do
+    printf '%s (%s)\n' "$repository" "$count"
+    awk -F '\t' -v repository="$repository" '$1 == repository { print "  " $2 "  [" $3 "]" }' "$tmp/files"
+  done
+
+if [ -n "$truncated" ]; then
+  echo
+  echo "These terms reached the limit of $limit hits, so the search can have more hits:"
+  printf '%s' "$truncated"
+fi

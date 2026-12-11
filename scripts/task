@@ -28,6 +28,8 @@ case "${1:-}" in
   fmt | fmt:check) ;;
   lint)
     check_statement_imports
+    # The plan must not say "proved" for a statement that has no audit line.
+    scripts/check-blueprint
     # --wfail turns every warning into an error, `sorry` included.
     lake build --wfail
     ;;
