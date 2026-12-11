@@ -22,3 +22,18 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/check-blueprint`, run by `scripts/task lint`: the plan must agree with
   `Audit.lean`.
 - `scripts/prior-art`: a search of GitHub for Lean files on a target.
+- The numerical inequality of Chen's argument, with the constant at least `1 / 80`.
+- The sieve for the numbers `p + 2`: remainder, dimension 1 and the size of the main term.
+- A proof plan for `LinearSieve` in 14 nodes. Four are proved: the beta sieve inequalities
+  for each `β ≥ 1`, the main term identity, the first boundary sum, and the monotonicity
+  of `F` and `f`.
+- `scripts/agent land`: rebase, wait for CI on the head commit, merge and clean up.
+- `scripts/task compare`: `lake comparator` judges each audited proof against its statement.
+- `scripts/task kernel:project`: a kernel replay of the project's declarations and of each
+  declaration that they depend on.
+- `scripts/check-blueprint` fails when a statement has no plan node.
+
+### Fixed
+
+- A proof file could redefine the `audit` syntax, and `scripts/task check` then accepted a
+  false audit line. `scripts/task compare` reads exported declarations and rejects it.
