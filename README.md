@@ -25,6 +25,8 @@ To trust a result, read its statement in `Challenge/` and run `scripts/task test
 | `BrunTitchmarshWithLevel`: primes in `[x, x + y]` number at most `2y / log z + 6z(1 + log z)³` | `Challenge/BrunTitchmarsh.lean` | Proved and audited |
 | `TwinPrimeCountBound`: twin primes up to `N` number `O(N / (log N)²)` | `Challenge/TwinPrimes.lean` | Proved and audited |
 | `BrunTheorem`: the reciprocals of the twin primes have a convergent sum | `Challenge/TwinPrimes.lean` | Proved and audited |
+| `FundamentalLemma`: the fundamental lemma of sieve theory with explicit constants | `Challenge/FundamentalLemma.lean` | Proved and audited |
+| `LinearSieve`: the linear sieve of Jurkat and Richert with the functions `F` and `f` | `Challenge/LinearSieve.lean` | Stated, not proved |
 | `ChenTwinTheorem`: infinitely many primes `p` have `p + 2` a prime or a product of two primes | `Challenge/Chen.lean` | Stated, not proved |
 | `ChenTwinCountBound`: such primes up to `N` number at least `c N / (log N)²` | `Challenge/Chen.lean` | Stated, not proved |
 | `ChenGoldbachTheorem`: each large even number is a prime plus a prime or a product of two primes | `Challenge/Chen.lean` | Stated, not proved |
@@ -33,9 +35,16 @@ The twin prime proofs apply the Selberg sieve to the values `n (n + 2)`. The exp
 `LeanSieve.TwinPrimes.card_twin_le`: the twin primes below `N` number at most
 `z + 64 N / (log z)² + z (1 + log z)⁶` for each `z > 1`.
 
-None of the three proved results is new in Lean. Brun's theorem is also formalized in
-[atlas-lean](https://github.com/facebookresearch/atlas-lean) and in other projects. This
-repository adds the Mathlib-only statements and the audit.
+None of the four proved statements is new in Lean. Brun's theorem and the twin prime bound
+are also in [atlas-lean](https://github.com/facebookresearch/atlas-lean) and
+[goldbach-lean](https://github.com/sthubbar/goldbach-lean). The proof of `FundamentalLemma`
+uses the beta sieve of [formal-papers](https://github.com/google-deepmind/formal-papers),
+copied in `vendor/formal-papers`. This repository adds the Mathlib-only statements and the
+audit.
+
+Two parts of the plan for Chen's theorem are proved and have no statement of their own:
+the linear sieve functions `F` and `f` (`LeanSieve/LinearSieve/Functions.lean`) and Chen's
+weighted inequality (`LeanSieve/Chen/Weighted.lean`).
 
 [docs/blueprint.md](docs/blueprint.md) gives the proof plan for the statements that are not
 yet proved. [docs/prior-art.md](docs/prior-art.md) records what other Lean projects prove in
