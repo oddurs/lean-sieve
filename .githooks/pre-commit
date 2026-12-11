@@ -1,5 +1,9 @@
 #!/bin/sh
 set -eu
 root=$(git rev-parse --show-toplevel)
+# Git exports GIT_DIR and related variables to a hook. Lake runs git inside each
+# dependency, and those variables would point that git at this repository.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 "$root/scripts/task" fmt:check
 "$root/scripts/task" lint

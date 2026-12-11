@@ -97,6 +97,29 @@ git worktree remove --force "$wt"
 expect "removal leaves the primary file intact" test -f local.txt
 expect "removal leaves the primary directory intact" test -f localdir/inner.txt
 
+echo "hooks"
+# The stub stands in for the toolchain and fails when a hook leaks git's variables.
+cat >scripts/task <<'STUB'
+#!/bin/sh
+set -eu
+if [ -n "${GIT_DIR:-}" ] || [ -n "${GIT_INDEX_FILE:-}" ]; then
+  echo "task: git variables leaked from the hook" >&2
+  exit 1
+fi
+STUB
+chmod +x scripts/task
+mkdir -p .githooks
+cp "$root/.githooks/pre-commit" "$root/.githooks/pre-push" .githooks/
+git add -A
+git commit -q -m "chore: add hooks"
+git config core.hooksPath .githooks
+echo change >>tracked.txt
+expect "pre-commit hides git's variables from the toolchain" git commit -q -am "chore: change"
+git checkout -q -b feat/push-test
+expect "pre-push hides git's variables from the toolchain" git push -q origin feat/push-test
+git checkout -q main
+refute "pre-push refuses a push to the default branch" git push -q origin main
+
 if [ "$failures" -gt 0 ]; then
   echo "test-workflow: $failures failure(s)" >&2
   exit 1
