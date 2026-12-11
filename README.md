@@ -26,6 +26,11 @@ To trust a result, read its statement in `Challenge/` and run `scripts/task test
 | `TwinPrimeCountBound`: twin primes up to `N` number `O(N / (log N)²)` | `Challenge/TwinPrimes.lean` | Proved and audited |
 | `BrunTheorem`: the reciprocals of the twin primes have a convergent sum | `Challenge/TwinPrimes.lean` | Proved and audited |
 | `FundamentalLemma`: the fundamental lemma of sieve theory with explicit constants | `Challenge/FundamentalLemma.lean` | Proved and audited |
+| `LinearSieveFunctions`: the functions `F` and `f` exist, are unique, and `f` has its closed form on `[2, 4]` | `Challenge/LinearSieveFunctions.lean` | Proved and audited |
+| `LinearSieveMonotone`: `F` decreases, `f` increases and `0 ≤ f < F` | `Challenge/LinearSieveFunctions.lean` | Proved and audited |
+| `ChenWeightedInequality`: Chen's weighted sieve inequality | `Challenge/ChenSieve.lean` | Proved and audited |
+| `ShiftedPrimeSieveExists`: the sieve for the numbers `p + 2`, with its remainder, dimension and main term | `Challenge/ChenSieve.lean` | Proved and audited |
+| `ChenConstantBound`: the constant of Chen's argument is at least `1 / 80` | `Challenge/ChenSieve.lean` | Proved and audited |
 | `LinearSieve`: the linear sieve of Jurkat and Richert with the functions `F` and `f` | `Challenge/LinearSieve.lean` | Stated, not proved |
 | `ChenTwinTheorem`: infinitely many primes `p` have `p + 2` a prime or a product of two primes | `Challenge/Chen.lean` | Stated, not proved |
 | `ChenTwinCountBound`: such primes up to `N` number at least `c N / (log N)²` | `Challenge/Chen.lean` | Stated, not proved |
@@ -35,7 +40,7 @@ The twin prime proofs apply the Selberg sieve to the values `n (n + 2)`. The exp
 `LeanSieve.TwinPrimes.card_twin_le`: the twin primes below `N` number at most
 `z + 64 N / (log z)² + z (1 + log z)⁶` for each `z > 1`.
 
-None of the four proved statements is new in Lean. Brun's theorem and the twin prime bound
+None of the nine proved statements is claimed as new in Lean. Brun's theorem and the twin prime bound
 are also in [atlas-lean](https://github.com/facebookresearch/atlas-lean) and
 [goldbach-lean](https://github.com/sthubbar/goldbach-lean). The proof of `FundamentalLemma`
 uses the beta sieve of [formal-papers](https://github.com/google-deepmind/formal-papers),
@@ -44,14 +49,14 @@ audit.
 
 These parts of the plan for Chen's theorem are proved and have no statement of their own:
 
-- the linear sieve functions `F` and `f`, and their monotonicity (`LeanSieve/LinearSieve/`);
-- the beta sieve inequalities for each `β ≥ 1` and the identity for the main term
-  (`LeanSieve/LinearSieve/BetaSieve.lean`);
-- Chen's weighted inequality (`LeanSieve/Chen/Weighted.lean`);
-- the sieve for the numbers `p + 2`, its remainder, its dimension and the size of its main
-  term (`LeanSieve/Chen/ShiftedPrimes.lean`, `Dimension.lean`, `MainTerm.lean`);
-- the numerical inequality of Chen's argument (`LeanSieve/Chen/Numerical.lean`,
-  `Constant.lean`).
+- the beta sieve inequalities for each `β ≥ 1`, the identity for the main term and the
+  recursion on the largest prime (`LeanSieve/LinearSieve/BetaSieve.lean`, `Recursion.lean`);
+- the analytic steps of the linear sieve: the partial summation, the weight `h`, the
+  functions `f_n` and their series (`LeanSieve/LinearSieve/`);
+- the remainder sum of the sieve for the numbers `p + 2`, from the Bombieri–Vinogradov
+  theorem (`LeanSieve/Chen/RemainderSum.lean`);
+- Chen's inequalities with `y = N ^ (3 / 10)`, which give the constant `1 / 25`
+  (`LeanSieve/Chen/WeightedExtended.lean`, `ConstantExtended.lean`).
 
 `scripts/task compare` judges each audited proof against its statement with
 `lake comparator`. A proof file cannot change that verdict.
