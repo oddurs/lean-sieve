@@ -37,9 +37,8 @@ as explicit hypotheses with the names `hFc`, `hfc`, `hF`, `hf`, `hF'` and `hf'`.
 ## Method
 
 The proofs use the method of steps. The values on `(0, c]` determine the derivative on
-`(c, c + 1]`. This is the classical argument for the system; see Friedlander and Iwaniec,
-*Opera de Cribro*, Chapter 11, and Iwaniec, *On the error term in the linear sieve*,
-Acta Arith. 19 (1971), §3. The existence proof iterates the integral form of the system.
+`(c, c + 1]`. This is the standard argument for a delay-differential equation. The proofs do
+not follow a specific source. The existence proof iterates the integral form of the system.
 The `n`-th iterate is correct on `(0, n + 2]`.
 -/
 
