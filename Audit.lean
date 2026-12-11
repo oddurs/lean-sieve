@@ -90,6 +90,10 @@ example : 43 ∉ Challenge.shiftedTriples 43 3 5 := by
   have hmul : 2 * 5 * 5 ≤ p₁ * p₂ * p₃ :=
     Nat.mul_le_mul (Nat.mul_le_mul h₁.two_le h₂) (h₂.trans h₂₃)
   omega
+-- `shiftedTriples` needs `p₁ < y`: `173 + 2 = 5 * 5 * 7`, and the first factor 5 is not below 5.
+example : 173 ∉ Challenge.shiftedTriples 173 5 5 := by
+  rintro ⟨-, -, p₁, p₂, p₃, -, -, -, hz, hy, -⟩
+  linarith
 
 -- `shiftedSquares` includes `q = z` and omits `q = y`: `7 + 2 = 3 ^ 2`.
 example : 7 ∈ Challenge.shiftedSquares 7 3 4 :=
