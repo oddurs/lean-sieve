@@ -7,6 +7,7 @@ public import LeanSieve.Chen.Dimension
 public import LeanSieve.Chen.NumericalExtended
 public import LeanSieve.Chen.RemainderSum
 public import LeanSieve.Chen.Statements
+public import LeanSieve.Chen.Switching
 public import LeanSieve.Chen.Weighted
 public import LeanSieve.Chen.WeightedExtended
 public import LeanSieve.FundamentalLemma

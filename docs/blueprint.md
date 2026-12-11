@@ -127,10 +127,18 @@ The plan has not yet chosen between the two.
 | C3 | proved |  |  | The remainder sum, for each `A > 0` and `N ≥ 3`: the sum of the absolute remainders of the sieve for `A` over `d ≤ D`, with `D ≤ N ^ (1 / 2) / (log N) ^ B`, is at most `C N / (log N) ^ A`. The same bound holds for the sum over the primes `q` in `[z, y)` of the remainder sums of the sieves with `q` to level `D / q`. | `LeanSieve/Chen/RemainderSum.lean`. Bombieri–Vinogradov of formal-papers, copied in `vendor/`. |
 | C4 | planned | | L3, C2, C3 | Lower bound for `S(A, z)` with `f(4)`. | |
 | C5 | planned | | L3, C2, C3 | Upper bound for `∑ S(A_q, z)` with `F(4 - 8 u)`, where `q = N ^ u`. | |
-| C6 | planned | | L3 | The switching step: an upper bound for `S(B, y)` with `F`. The remainder sum for `B` needs a Bombieri–Vinogradov estimate for the products `p₁ p₂ p₃`. | The large sieve of formal-papers |
+| C6 | planned | | L3, C10, C11, C16, C17 | The switching step. For each `ε > 0` and each large `N`, with `z = N ^ (1 / 8)` and `y = N ^ (1 / 3)`: `T ≤ (e ^ γ / 2) (c + ε) π(N) V(z)`, where `c` is the integral of C7. For `y = N ^ (3 / 10)` the same bound holds for `T` and for the count `T₃` of `tripleCount3`, with the two integrals of `ConstantExtended.lean`. The proof is C11 with `X` the number of the pairs, `D = N ^ (1 / 2) / (log N) ^ B` and `u = D ^ (1 / 3)`. C16 bounds the remainder sum and C17 bounds `X`. The node is an assembly of one sitting. | BJS, Section 8, the theorem on `S(B, P(y))`. Wu, arXiv:0705.1652, Section 10, step 4, display (10.6). |
 | C7 | proved | `ChenConstantBound` | L1 | The numerical inequality: the main terms of C4, C5 and C6 leave a positive constant. With `I` the integral of `log (2 - 3 β) / (β (1 - β))` over `[1 / 8, 1 / 3]`: `I < 37 / 100`, `81 / 200 < log (3 / 2)`, and `f(4)` minus half the integral of `F(4 - 8 u) / u` minus `e ^ γ I / 4` is at least `1 / 80`. | Bordignon, Johnston and Starichkova, arXiv:2207.09452, Lemma 52 |
 | C8 | stated | `ChenTwinCountBound` | C1, C4, C5, C6, C7 | The lower bound `c N / (log N) ^ 2` for the count of `p ≤ N` with `IsP2 (p + 2)`. | |
 | C9 | stated | `ChenTwinTheorem` | C8 | Infinitely many primes `p` have `IsP2 (p + 2)`. | |
+| C10 | proved | | C2 | The sieve of the switching step, `switchedSieve N M u X`, for a finite set `M` of positive numbers. The sequence is the family of the numbers `m k - 2` for `m` in `M` and `k` prime with `m k ≤ N + 2`, with multiplicity. The sieving primes are the odd primes below `u` and the density is the density of C2. For odd `d` the remainder is the number of the pairs with `m k ≡ 2` modulo `d`, minus `X / φ(d)`. The sieve has dimension 1. For `M` the set of the `p₁ p₂` with `z ≤ p₁ < y ≤ p₂` and `p₁ p₂ ^ 2 ≤ N + 2`, `T` is at most the sifted sum plus `u`. For `M` the set of the `p₁ p₂` with `y ≤ p₁ ≤ p₂` and `p₁ p₂ ^ 2 ≤ N + 2`, the same holds for `T₃`. With `d = 1` the number of the pairs is the sum of `π((N + 2) / m)` over `M`. | `LeanSieve/Chen/Switching.lean`. Wu, arXiv:0705.1652, Section 10, step 4: the sequence with a free prime `p ≤ N / m`. |
+| C11 | proved | | C2, C10 | The switching step with two hypotheses. Let the statement `LinearSieve` hold, and let `E` bound the remainder sum of C10 to level `D`. Then for `2 < z ≤ u ≤ D ≤ u ^ 3`: `T ≤ X (2 e ^ γ (V(z) log z + C / log z) / log D + C (log D) ^ (-1 / 6)) + E + u`. The same bound holds for `T₃`. The proof uses `F(s) = 2 e ^ γ / s` for `s ≤ 3` and `V(u) log u ≤ V(z) log z + C / log z`. With `log D = (1 / 2 - ε) log N` and `z = N ^ (1 / 8)` the main term is `(e ^ γ / 2) X V(z) / (1 - 2 ε)`. | `LeanSieve/Chen/Switching.lean`, `tripleCount_le_of_linearSieve` and `tripleCount3_le_of_linearSieve`. The theorems take `Challenge.LinearSieve` as a hypothesis, so the node does not need L3. |
+| C12 | planned | | | The bilinear large sieve with the condition `m k ≤ N`, for all moduli. Let `α` have support in `(M₁, M₂]` and `β` in `[1, M₂]`, with mean squares at most `B_α` and `B_β`. Then the sum over `P < d ≤ Q` of `1 / φ(d)` times the sum over the primitive characters `χ` modulo `d` of the norm of the sum of `α m * β k * χ(m k)` over `m k ≤ N` is at most `64 (log M₂ + 2) (log N + 2) ^ 2 (log Q + 1) (B_α B_β) ^ (1 / 2) (N / P + 2 (N M₂) ^ (1 / 2) + Q N ^ (1 / 2))`, with logarithms to base 2. The work is a copy of two files into `vendor/`. | formal-papers, `LargeSieve.compositeModulus_globalBilinear_le` in `PaperLib/NumberTheory/Sieve/CompositeConductorBV.lean`, at the commit of `vendor/`. That file is not in `vendor/`. It imports `ReciprocalTotient.lean`, files of `vendor/` and Mathlib only. Both files were read and not built. |
+| C13 | planned | | | Prime character sums for a small modulus. For each `A > 0` a `C` exists such that, for `x ≥ 3`, `r ≤ (log x) ^ A`, a character `χ ≠ 1` modulo `r` and `t ≤ x`, the norm of the sum of `χ(p)` over the primes `p ≤ t` is at most `C x / (log x) ^ A`. The proof passes from `ψ` to `θ` and then sums by parts, as C3 does for real weights. | formal-papers, `exists_psiTwist_exp_bound` in `vendor/`. A model of the proof is the private lemma `norm_sum_Ioc_prime_dirichletCharacter_le_sw` of `SemiprimeSieve/MinorantEquidistribution.lean` in formal-papers. |
+| C14 | planned | | | The reduction to primitive characters. Let `q` be squarefree, let `c` be coprime to `q`, and let `α` be a bounded function. The count of the pairs `(m, k)` with weight `α m`, `k` prime, `m k ≤ N` and `m k ≡ c` modulo `q`, minus `1 / φ(q)` times the count with `m k` coprime to `q`, has absolute value at most `1 / φ(q)` times the sum over the `r > 1` that divide `q` and over the primitive characters `χ` modulo `r` of the norm of the sum of `α m * χ(m k)` over the pairs with `m k ≤ N` and `m k` coprime to `q / r`. | BJS, Section 4.2, the first display of the proof of the lemma on the bilinear form. Models in Lean: `Chebyshev.maxPsiModError_le_sum_divisors_primitive` and `maxPiBetaDiscrepancy_le_sum_divisors_primitive` of formal-papers. |
+| C15 | planned | | C12, C13, C14 | The mean value theorem for the products of a number and a prime. For each `A > 0` and each `δ` in `(0, 1 / 2)`, numbers `B` and `C` exist such that, for `N ≥ 3`, each `α` with values in `[-1, 1]` and support in `(N ^ δ, N ^ (1 - δ)]`, and `Q ≤ N ^ (1 / 2) / (log N) ^ B`: the sum over the odd squarefree `q ≤ Q` of the absolute value of the discrepancy of C14 with `c = 2` is at most `C N / (log N) ^ A`. For `r ≤ (log N) ^ B'` the proof uses C13 for the sum over `k ≤ N / m`. For larger `r` it uses C12 for each cofactor `s = q / r`, with the coefficients restricted to the numbers coprime to `s`, and the sum of `1 / φ(s)`. | Wu, arXiv:0705.1652, Lemma 2.3, first bound, with `f = α`: the theorem of Pan and Ding. Wu does not prove it. The plan of the proof is the proof of the lemma on the bilinear form in BJS, Section 4.2. C12 has the condition `m k ≤ N`, so the split of `p₁` into short intervals of BJS, Section 8, is not necessary. No Lean project has this statement. |
+| C16 | planned | | C10, C15 | The remainder sum of C10. Let each prime factor of each member of `M` be at least `z ≥ N ^ δ`, and let `M` be a subset of `(N ^ δ, N ^ (1 - δ)]`. With `X` the number of the pairs, the sum over the odd squarefree `d ≤ N ^ (1 / 2) / (log N) ^ B` of the absolute value of the remainder at `d` is at most `C N / (log N) ^ A`. The pairs with `m` not coprime to `d` add at most `C N (log N) ^ 2 / z`. A pair with `k` a divisor of `d` is in no class `2` modulo `d`, and the count of such pairs adds at most `C N ^ (1 - δ) (log N) ^ 2`. | Wu, arXiv:0705.1652, Section 10, the bounds (10.7) and (10.8) for `R₃` and `R₄`. |
+| C17 | planned | | C10 | The number of the pairs. For each `ε > 0` and each large `N`, with `z = N ^ (1 / 8)` and `y = N ^ (1 / 3)`: the sum of `π((N + 2) / (p₁ p₂))` over the pairs of C10 is at most `(c + ε) N / log N`, with `c` the integral of C7. For `y = N ^ (3 / 10)` the two sums are at most `(c₁ + ε) N / log N` and `(c₃ + ε) N / log N`, with the integrals of `ConstantExtended.lean`. The proof needs `π(t) ≤ (1 + ε) t / log t` and a lemma that this plan does not have: for a positive monotone `g` on `[a, b]`, the sum of `g(p) / p` over the primes `a ≤ p < b` is at most the integral of `g(t) / (t log t)` plus `E max (g(a), g(b))`, where `E` bounds the error of Mertens' second theorem on `[a, b]`. | BJS, Section 8, the lemma on the size of the set (Lemma 52), and Section 3, the lemma on sums over primes, from Greaves. Mertens' second theorem with the error `C / log x` is in PrimeNumberTheoremAnd, `IEANTN/Mertens.lean`. |
 
 ### Stage 3: the Goldbach form
 
@@ -143,11 +151,65 @@ constant then depend on `N`, so each estimate of stage 2 must be uniform in `N`.
 
 ### Open questions
 
-- C6 is the node with the highest risk. The estimate for the products `p₁ p₂ p₃` is not
-  the Bombieri–Vinogradov theorem as formal-papers states it.
+- C15 is the node with the highest risk. It is the only node of the switching step that no
+  Lean project has. See the next section.
+
+### The switching step
+
+`T` counts the primes `p ≤ N` with `p + 2 = p₁ p₂ p₃` and `z ≤ p₁ < y ≤ p₂ ≤ p₃`. The
+step counts the same numbers as members of a set of products that are 2 more than a prime.
+An upper bound sieve of dimension 1 with level near `N ^ (1 / 2)` bounds that count.
+
+The sequence of C10 has the pairs `(m, k)` with `m = p₁ p₂` and `k` a prime, and the one
+condition `m k ≤ N + 2`. It has the pairs with `k < p₂` also. Their number is at most
+`C N / (log N) ^ 2`, and the sum of C17 counts them. This is the sequence of Wu. BJS and
+Nathanson keep `p₂ ≤ p₃` and cut the range of `p₁` into intervals `[w, (1 + ε₀) w)`, so
+that each part is a product of two independent ranges. The bilinear large sieve of C12
+has the condition `m k ≤ N`, so the plan does not need the cut.
+
+The Bombieri–Vinogradov theorem of C3 does not give C15. For a fixed `m` the free prime
+`k` is at most `N / m`, and the moduli go up to `N ^ (1 / 2)`, which is more than
+`(N / m) ^ (1 / 2)`. The proof of C15 must use the sum over `m`. It expands the condition
+`m k ≡ 2` in characters, and the Cauchy–Schwarz inequality and the large sieve bound the
+sum over the two factors together.
+
+What the sources say about C15:
+
+- BJS, Section 4.2, last lemma (the bilinear form): a rectangle `n < X`, `Z ≤ p < Y`, level
+  `(X Y) ^ (1 / 2) / (log Y) ^ 10`, with explicit constants. The proof writes each
+  character as a primitive character modulo `r` times a principal character modulo `s`. For
+  `r < (log x₂) ^ 10`, with `x₂ = Y / (log Y) ^ 15`, it uses a Siegel–Walfisz bound for the
+  sum of `χ(p)`. For larger `r` it uses the Cauchy–Schwarz inequality and the large sieve
+  on dyadic ranges of `r`. The text says that the proof follows Theorem 10.7 of Nathanson.
+- Wu, Lemma 2.3: the theorem of Pan and Ding, quoted from the book of Pan and Pan,
+  Corollary 8.12. It has the condition `m p ≤ y` and the maximum over `y ≤ x` and over the
+  classes. Wu gives no proof. This project did not read the book.
+- R. Baxter, *Chen's Theorem*, notes at Columbia University, 2024, Theorem 10.6: the notes
+  cut the range of `p₁` and name the Bombieri–Vinogradov theorem for the remainder. They
+  do not state the bilinear theorem.
+
+What Lean projects have. The commits are the commit of `vendor/` for formal-papers,
+`c213f6f` for goldbach-lean and `43f0988` for formal-math.
+
+- formal-papers has each ingredient: the large sieve for characters, the bilinear form
+  with the condition `m k ≤ N` (C12), and the Siegel–Walfisz bound for `ψ` with a
+  character. It proves a theorem of the same kind for the products `p₁ p₂` of two primes
+  in `(N, 2 N]`, `motohashi_bombieri_vinogradov_semiprime_half`, with level
+  `N ^ (1 / 2 - ε)`. That proof is the model for C13, C14 and C15. Its lemmas are stated
+  for two fixed prime indicators, so C15 does not follow from them.
+- goldbach-lean has a threshold for Chen's theorem under the generalized Riemann
+  hypothesis, `chenThreshold13375_of_deep_closed`. The bound for `S(B, P(y))` is a
+  hypothesis of that theorem, `Thm7J`.
+- formal-math, `proofs/green64`, has a bilinear estimate for its own smooth weights with
+  the shift `m n = u + 2`. Only the first section of `docs/bilinear.md` was read.
+
+The nodes with the real difficulty are C15, then C14 and C17. C12 and C13 are copies and
+adaptations of proofs that exist. A level `N ^ (1 / 2 - ε)` in C15 is enough for C6: it
+changes the main term by the factor `1 / (1 - 2 ε)`.
 
 References: J. R. Chen, Sci. Sinica 16 (1973), 157–176. M. B. Nathanson, *Additive Number
-Theory: The Classical Bases*, Chapters 9 and 10.
+Theory: The Classical Bases*, Chapters 9 and 10. J. Wu, *Chen's double sieve, Goldbach's
+conjecture and the twin prime problem*, arXiv:0705.1652. BJS is the text of stage 1.
 
 ## Later targets
 
