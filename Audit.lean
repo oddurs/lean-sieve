@@ -19,6 +19,11 @@ audit Challenge.BrunTitchmarshWithLevel by LeanSieve.brunTitchmarshWithLevel
 audit Challenge.TwinPrimeCountBound by LeanSieve.twinPrimeCountBound
 audit Challenge.BrunTheorem by LeanSieve.brunTheorem
 audit Challenge.FundamentalLemma by LeanSieve.fundamentalLemma
+audit Challenge.LinearSieveFunctions by LeanSieve.linearSieveFunctions
+audit Challenge.LinearSieveMonotone by LeanSieve.linearSieveMonotone
+audit Challenge.ChenWeightedInequality by LeanSieve.chenWeightedInequality
+audit Challenge.ShiftedPrimeSieveExists by LeanSieve.shiftedPrimeSieveExists
+audit Challenge.ChenConstantBound by LeanSieve.chenConstantBound
 
 -- Each definition has one check that fails under the most likely misstatement.
 example : Challenge.IsTwinPrime 3 := by decide
@@ -55,3 +60,47 @@ example (F f : ℝ → ℝ) (h : Challenge.IsLinearSievePair F f) (s : ℝ) (hs 
   rwa [h.2.2.1 (s - 1) (by linarith) (by linarith)] at this
 -- A pair exists, so a statement about all pairs is not empty.
 example : ∃ F f : ℝ → ℝ, Challenge.IsLinearSievePair F f := LeanSieve.LinearSieve.exists_pair
+
+-- `shiftedSifted` includes `p = N` and a prime factor equal to `z`: `7 + 2 = 3 ^ 2`. The check
+-- fails when a bound is strict.
+example : 7 ∈ Challenge.shiftedSifted 7 3 3 := by
+  refine ⟨le_rfl, by decide, by decide, fun r hr => ?_⟩
+  have hr3 : r = 3 :=
+    (Nat.prime_dvd_prime_iff_eq (Nat.prime_of_mem_primeFactors hr) Nat.prime_three).mp
+      ((Nat.prime_of_mem_primeFactors hr).dvd_of_dvd_pow (n := 2)
+        (Nat.dvd_of_mem_primeFactors hr))
+  subst hr3
+  norm_num
+-- `shiftedSifted` omits `p = 2` for `z > 2`: the prime 2 divides `2 + 2`. It omits a `p` that
+-- is not a prime, and a `p` with `q ∤ p + 2`.
+example : 2 ∉ Challenge.shiftedSifted 7 3 1 := fun h => by
+  have h2 := h.2.2.2 2 (Nat.mem_primeFactors.mpr ⟨Nat.prime_two, by norm_num, by norm_num⟩)
+  norm_num at h2
+example : 1 ∉ Challenge.shiftedSifted 7 3 1 := fun h => Nat.not_prime_one h.2.1
+example : 5 ∉ Challenge.shiftedSifted 7 3 3 := fun h => absurd h.2.2.1 (by decide)
+
+-- `shiftedTriples` includes `p = N`, `p₁ = z`, `p₂ = y` and `p₂ = p₃`: `73 + 2 = 3 * 5 * 5`.
+example : 73 ∈ Challenge.shiftedTriples 73 3 5 :=
+  ⟨le_rfl, by decide, 3, 5, 5, by decide, by decide, by decide, by norm_num,
+    by norm_num, by norm_num, le_rfl, rfl⟩
+-- `shiftedTriples` needs `y ≤ p₂`: `43 + 2 = 3 * 3 * 5`, and the second factor 3 is below 5.
+example : 43 ∉ Challenge.shiftedTriples 43 3 5 := by
+  rintro ⟨-, -, p₁, p₂, p₃, h₁, -, -, -, -, hy, h₂₃, h⟩
+  have h₂ : 5 ≤ p₂ := by exact_mod_cast hy
+  have hmul : 2 * 5 * 5 ≤ p₁ * p₂ * p₃ :=
+    Nat.mul_le_mul (Nat.mul_le_mul h₁.two_le h₂) (h₂.trans h₂₃)
+  omega
+
+-- `shiftedSquares` includes `q = z` and omits `q = y`: `7 + 2 = 3 ^ 2`.
+example : 7 ∈ Challenge.shiftedSquares 7 3 4 :=
+  ⟨le_rfl, by decide, 3, by decide, by norm_num, by norm_num, by decide⟩
+example : 7 ∉ Challenge.shiftedSquares 7 3 3 := by
+  rintro ⟨-, -, q, -, hz, hy, -⟩
+  linarith
+-- `shiftedSquares` omits a square of a prime below `z`: `2 + 2 = 2 ^ 2`.
+example : 2 ∉ Challenge.shiftedSquares 2 3 4 := by
+  rintro ⟨-, -, q, -, hz, hy, hd⟩
+  have h3 : 3 ≤ q := by exact_mod_cast hz
+  have h4 : q < 4 := by exact_mod_cast hy
+  obtain rfl : q = 3 := by omega
+  omega
