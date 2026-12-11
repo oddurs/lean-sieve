@@ -32,6 +32,19 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/task kernel:project`: a kernel replay of the project's declarations and of each
   declaration that they depend on.
 - `scripts/check-blueprint` fails when a statement has no plan node.
+- Audited statements for five proved nodes: `LinearSieveFunctions`, `LinearSieveMonotone`,
+  `ChenWeightedInequality`, `ShiftedPrimeSieveExists` and `ChenConstantBound`.
+- Linear sieve nodes L7 to L10, L12 and L13: the recursion on the largest prime, the
+  partial summation, the weight `h`, the functions `f_n`, their series, and the limit
+  that gives `γ`.
+- The Bombieri–Vinogradov theorem of formal-papers, as unchanged copies in `vendor/`.
+- The remainder sum of the sieve for the numbers `p + 2`.
+- Chen's weighted and numerical inequalities with `y = N ^ (3 / 10)`.
+- `scripts/task cheats`: CI requires that the comparator rejects each known audit cheat.
+- `scripts/task audit:lines`: a check of each `audit` line that does not load the syntax
+  of the proof files.
+- `scripts/agent`: a scratch directory for each branch, `pr --body-file`, and
+  `land <number>` from the primary checkout.
 
 ### Fixed
 
