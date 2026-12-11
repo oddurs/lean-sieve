@@ -40,12 +40,28 @@ The body says why the change exists. A commit message does not credit a tool.
 | `scripts/task build` | Builds every library |
 | `scripts/task check` | All of the above |
 | `scripts/task kernel` | Replays every declaration through the kernel in a new process |
+| `scripts/task kernel:project` | Replays the declarations of this project and what they depend on |
+| `scripts/task kernel:scope` | Prints the replay that the branch needs: `project` or `none` |
+| `scripts/task compare` | Judges each audited proof against its statement with `lake comparator` |
 
-`scripts/task kernel` runs `lake check`. The command exports the default targets and their
-imports, Mathlib included, and replays the export. The replay takes about 4 minutes, so
-`check` and the hooks do not run it. CI runs it on each pull request. On
-Linux the command needs `bwrap` (package `bubblewrap`). On other systems the replay runs
-without the sandbox, and CI runs the sandboxed check.
+`check` and the hooks do not run the last four verbs. CI runs them.
+
+- `scripts/task kernel` runs `lake check`. The command exports the default targets and their
+  imports, Mathlib included, and replays the export. The replay takes about 4 minutes on a
+  laptop and about 12 minutes in CI. CI runs it on each push to `main`.
+- `scripts/task kernel:project` exports the declarations of the modules of this project and
+  each declaration that they depend on, then replays that export with
+  `lake check --from-export`. It takes about 40 seconds. CI runs it on a pull request that
+  changes a `.lean` file, `lakefile.toml`, `lake-manifest.json`, `lean-toolchain`, `vendor/`,
+  `scripts/task` or the CI workflow. Another pull request skips the replay.
+  `scripts/task kernel:scope` applies this rule.
+- `scripts/task compare` writes one theorem without a proof for each `audit` line, in
+  `.lake/audit-holes/`, then runs `lake comparator`. The comparator reads exports, so a proof
+  file cannot change what it checks. A proof file can change what the `audit` command does:
+  `Audit.lean` imports the proofs. CI runs the verb with each replay.
+
+On Linux the three commands need `bwrap` (package `bubblewrap`). On other systems they run
+without the sandbox, and CI runs the sandboxed commands.
 
 Lean has no source formatter, so `scripts/task fmt` does nothing.
 

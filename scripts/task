@@ -7,8 +7,18 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 usage() {
-  echo "usage: scripts/task {fmt|fmt:check|lint|test|build|kernel|check}" >&2
+  echo "usage: scripts/task {fmt|fmt:check|lint|test|build|check}" >&2
+  echo "       scripts/task {kernel|kernel:project|kernel:scope [<base>]|compare}" >&2
   exit 2
+}
+
+# The sandbox of `lake check` and `lake comparator` needs Linux namespaces. On another
+# system the commands run without the sandbox, and CI runs them in the sandbox.
+sandbox_flag() {
+  if [ "$(uname -s)" != Linux ]; then
+    echo "$1: this system has no bwrap sandbox, so the command runs without it" >&2
+    echo --inadvisably-no-sandbox
+  fi
 }
 
 # The build checks each proof once, in the process that runs the tactics and the
@@ -17,17 +27,130 @@ usage() {
 # a metaprogram added without the kernel fails here.
 kernel_check() {
   start=$(date +%s)
-  if [ "$(uname -s)" = Linux ]; then
-    # The sandbox keeps the project away from the checker. `lake check` stops with
-    # instructions when `bwrap` is missing.
-    echo "kernel: lake check, in the bwrap sandbox"
-    lake check
-  else
-    # The sandbox needs Linux namespaces. On another system the replay still runs.
-    echo "kernel: lake check, without the sandbox. CI runs this check in the sandbox."
-    lake check --inadvisably-no-sandbox
-  fi
+  flag=$(sandbox_flag kernel)
+  echo "kernel: lake check $flag"
+  # $flag is empty or one flag, so it must split.
+  # shellcheck disable=SC2086
+  lake check $flag
   echo "kernel: passed in $(($(date +%s) - start)) s"
+}
+
+# `lake check` has no option that limits the export, and the replay of all of Mathlib
+# takes about 10 minutes in CI. This replay exports the declarations of the modules of this
+# project and each declaration that they depend on, in Mathlib also. `lake check` then
+# replays that export from an empty environment. So the replay trusts no `.olean` file for
+# a fact that the project uses. It does not replay the part of Mathlib that the project
+# does not use, and it builds and exports outside the sandbox. `scripts/task kernel` does
+# both, and CI runs that verb on each push to the default branch.
+kernel_project() {
+  start=$(date +%s)
+  flag=$(sandbox_flag kernel:project)
+  targets=$(sed -n 's/^defaultTargets = \[\(.*\)\]$/\1/p' lakefile.toml | tr -d '" ' | tr ',' '\n')
+  if [ -z "$targets" ]; then
+    echo "kernel:project: error: lakefile.toml has no line \"defaultTargets = [...]\"." >&2
+    echo "kernel:project: put the default targets on one line." >&2
+    return 1
+  fi
+  echo "kernel:project: building the default targets"
+  lake build
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  # A Lean name can contain \"?\" and \"*\", so the shell must not expand a name as a
+  # pattern. Each module and each name is on its own line, so only a newline splits.
+  set -f
+  IFS='
+'
+  # shellcheck disable=SC2046,SC2086
+  modules=$(lake query $(printf '%s:modules\n' $targets))
+  echo "kernel:project: listing the declarations of $(printf '%s\n' "$modules" | wc -l | tr -d ' ') modules"
+  # shellcheck disable=SC2086
+  lake env lean --run scripts/project-constants.lean $modules >"$work/names"
+  echo "kernel:project: exporting $(wc -l <"$work/names" | tr -d ' ') declarations and what they depend on"
+  # shellcheck disable=SC2046,SC2086
+  lake env leanexport $modules -- $(cat "$work/names") >"$work/export.ndjson"
+  echo "kernel:project: the export has $(wc -l <"$work/export.ndjson" | tr -d ' ') lines, made in $(($(date +%s) - start)) s"
+  echo "kernel:project: lake check --from-export $flag"
+  # shellcheck disable=SC2086
+  lake check --from-export "$work/export.ndjson" $flag
+  set +f
+  unset IFS
+  echo "kernel:project: passed in $(($(date +%s) - start)) s"
+}
+
+# Print the replay that a change needs before the merge: `project` or `none`.
+# The change is each commit of HEAD that <base> does not have.
+kernel_scope() {
+  base=${1:-}
+  if [ -z "$base" ]; then
+    if ! base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD); then
+      echo "kernel:scope: error: origin has no default branch." >&2
+      echo "kernel:scope: run \"git remote set-head origin --auto\", or name the base: scripts/task kernel:scope <base>" >&2
+      return 1
+    fi
+  fi
+  if ! files=$(git diff --name-only "$base...HEAD"); then
+    echo "kernel:scope: error: cannot compare HEAD with $base. Fetch $base, with its history." >&2
+    return 1
+  fi
+  # A file that the build reads can change a declaration. The task script and the
+  # workflow define the replay, so a change to them must run the replay once.
+  needed=$(printf '%s\n' "$files" | sed -n -E \
+    -e '/\.lean$/p' -e '/^(lakefile\.toml|lake-manifest\.json|lean-toolchain)$/p' \
+    -e '/^vendor\//p' -e '/^(scripts\/task|\.github\/workflows\/ci\.yml)$/p')
+  if [ -z "$needed" ]; then
+    echo "kernel:scope: no changed file needs the replay" >&2
+    echo none
+  else
+    echo "kernel:scope: these changed files need the replay of the project:" >&2
+    printf '%s\n' "$needed" | sed 's/^/  /' >&2
+    echo project
+  fi
+}
+
+# The `audit` command runs in a file that imports the proofs, so a proof file can change
+# what the command does. `lake comparator` reads two exports and a list of names, and no
+# Lean file can change that. It needs each statement as a theorem without a proof, with
+# the name of the proof. This function writes those theorems from the lines of Audit.lean.
+compare() {
+  start=$(date +%s)
+  dir=.lake/audit-holes
+  # The pattern is the pattern of scripts/check-blueprint, so each line that lets the plan
+  # say "proved" is a line that the comparator judges.
+  pairs=$(awk '/^audit[ \t]+Challenge\.[^ \t]+[ \t]+by[ \t]/ { print $4, $2 }' Audit.lean)
+  if [ -z "$pairs" ]; then
+    echo "compare: error: Audit.lean has no line \"audit Challenge.<Statement> by <proof>\"." >&2
+    return 1
+  fi
+  mkdir -p "$dir"
+  {
+    echo "module"
+    echo
+    echo "public import Challenge"
+    echo
+    echo "/-! Written by \`scripts/task compare\` from Audit.lean. Do not edit. -/"
+    echo
+    echo "set_option warn.sorry false"
+    echo
+    printf '%s\n' "$pairs" | while read -r proof statement; do
+      echo "public theorem $proof : $statement := sorry"
+    done
+  } >"$dir/AuditHoles.lean"
+  names=$(printf '%s\n' "$pairs" | sed 's/^\([^ ]*\) .*$/"\1"/' | paste -s -d , -)
+  cat >"$dir/comparator.json" <<JSON
+{
+  "challenge_module": "AuditHoles",
+  "solution_module": "LeanSieve",
+  "theorem_names": [$names],
+  "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
+}
+JSON
+  echo "compare: wrote $dir/AuditHoles.lean and $dir/comparator.json for these proofs:"
+  printf '%s\n' "$pairs" | sed 's/^\([^ ]*\) \(.*\)$/  \1 : \2/'
+  flag=$(sandbox_flag compare)
+  echo "compare: lake comparator $flag"
+  # shellcheck disable=SC2086
+  lake comparator --config "$dir/comparator.json" $flag
+  echo "compare: passed in $(($(date +%s) - start)) s"
 }
 
 # A statement file must be readable without any proof, so it may import
@@ -59,10 +182,20 @@ case "${1:-}" in
   build)
     lake build
     ;;
-  # Not part of `check`: the replay of Mathlib takes minutes, and each hook runs `check`.
-  # CI runs this verb as its own step.
+  # The four verbs below are not part of `check`: each takes from 30 seconds to minutes,
+  # and each hook runs `check`. CI runs them as steps of their own.
   kernel)
     kernel_check
+    ;;
+  kernel:project)
+    kernel_project
+    ;;
+  kernel:scope)
+    [ "$#" -le 2 ] || usage
+    kernel_scope "${2:-}"
+    ;;
+  compare)
+    compare
     ;;
   check)
     "$0" fmt:check

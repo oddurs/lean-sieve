@@ -9,6 +9,8 @@
 - `Audit.lean` has one line `audit Challenge.Foo by LeanSieve.foo` for each proved
   statement. The line fails when the types differ or when the proof depends on an axiom
   other than `propext`, `Quot.sound` and `Classical.choice`.
+- `scripts/task compare` judges each `audit` line a second time with `lake comparator`.
+  So write each line as `audit Challenge.Foo by LeanSieve.foo`, at the start of a line.
 
 ## Rules for a statement
 

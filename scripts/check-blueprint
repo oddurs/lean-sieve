@@ -3,6 +3,14 @@ set -eu
 # Check that the node tables of docs/blueprint.md are well formed and that they agree
 # with Audit.lean and Challenge/. A plan that says "proved" without an audit line, or
 # that omits a proved statement, misleads the reader who chooses the next target.
+#
+# What is a statement: a line in Challenge/ that starts `def <Name> : Prop`, with nothing
+# between the name and the colon. Each statement needs a node. A definition with a binder,
+# such as `def IsP2 (n : ℕ) : Prop`, is a helper: a predicate is not a claim, so no node
+# can prove it. A definition of another type is a helper also. The rule reads one line.
+# It does not see a statement whose `: Prop` is on a later line than the name, so keep
+# the two on one line. docs/conventions.md says that a statement is a `Prop`, so a
+# `theorem` in Challenge/ is not a statement here.
 
 usage() {
   echo "usage: scripts/check-blueprint [<directory>]" >&2
@@ -59,6 +67,13 @@ role == "statement" {
   if ($0 ~ /^(def|abbrev|theorem)[ \t]/) {
     split($0, word, /[ \t]+/)
     defined[word[2]] = 1
+  }
+  if ($0 ~ /^def[ \t]+[^ \t:({\[]+[ \t]*:[ \t]*Prop([ \t]|:=|$)/) {
+    name = $0
+    sub(/^def[ \t]+/, "", name)
+    sub(/[ \t:].*$/, "", name)
+    stated_at[name] = FILENAME ":" FNR
+    statement_order[++statements] = name
   }
   next
 }
@@ -140,8 +155,13 @@ END {
     if (!(name in owner) || state[owner[name]] != "proved")
       err(audited[name], "Challenge." name " has an audit line, and no proved node names it")
   }
+  for (k = 1; k <= statements; k++) {
+    name = statement_order[k]
+    if (!(name in owner))
+      err(stated_at[name], "the statement " name " has no node. Add a row to docs/blueprint.md with " name " in the Statement cell.")
+  }
   if (errors > 0) {
-    printf "check-blueprint: error: %d problem(s). Correct docs/blueprint.md or Audit.lean.\n", errors >"/dev/stderr"
+    printf "check-blueprint: error: %d problem(s). Correct docs/blueprint.md, Audit.lean or Challenge/.\n", errors >"/dev/stderr"
     exit 1
   }
   printf "check-blueprint: %d nodes agree with Audit.lean: %d proved, %d stated, %d planned\n",
