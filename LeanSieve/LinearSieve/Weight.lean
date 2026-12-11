@@ -38,9 +38,9 @@ The weight, the tail integral, the constant and the two bounds on `weightTail` a
 Section 2.3 of M. Bordignon, D. R. Johnston and V. Starichkova, *An explicit version of
 Chen's theorem and the linear sieve*, arXiv:2207.09452. There the weight is `h`, the tail
 integral is `H` and the constant is `α`. That text proves the bounds with smaller constants on
-parts of the range. This file proves the bounds with the one constant `α`, which is the form
-that the text attributes to Lemma 9.6 and Lemma 9.7 of M. B. Nathanson, *Additive Number
-Theory: The Classical Bases*. This project did not read that book.
+parts of the range. This file proves the bounds with the one constant `α`. The first remark
+of that section says that Lemma 9.7 of M. B. Nathanson, *Additive Number Theory: The
+Classical Bases* uses the bound in this form. This project did not read that book.
 
 The proofs here differ from the text in three places.
 
