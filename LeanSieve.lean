@@ -2,10 +2,13 @@ module
 
 public import LeanSieve.BrunTitchmarsh
 public import LeanSieve.Chen.Constant
+public import LeanSieve.Chen.ConstantExtended
 public import LeanSieve.Chen.Dimension
+public import LeanSieve.Chen.NumericalExtended
 public import LeanSieve.Chen.RemainderSum
 public import LeanSieve.Chen.Statements
 public import LeanSieve.Chen.Weighted
+public import LeanSieve.Chen.WeightedExtended
 public import LeanSieve.FundamentalLemma
 public import LeanSieve.LinearSieve.BetaSieve
 public import LeanSieve.LinearSieve.ExpIntegral
