@@ -16,6 +16,8 @@ One line for each proved statement. `lake test` builds this file.
 -/
 
 audit Challenge.BrunTitchmarshWithLevel by LeanSieve.brunTitchmarshWithLevel
+audit Challenge.TwinPrimeCountBound by LeanSieve.twinPrimeCountBound
+audit Challenge.BrunTheorem by LeanSieve.brunTheorem
 
 -- Each definition has one check that fails under the most likely misstatement.
 example : Challenge.IsTwinPrime 3 := by decide
