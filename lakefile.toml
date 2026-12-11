@@ -1,5 +1,5 @@
 name = "LeanSieve"
-defaultTargets = ["LeanSieve", "Challenge"]
+defaultTargets = ["LeanSieve", "Challenge", "PaperLib"]
 testDriver = "Audit"
 
 [leanOptions]
@@ -29,3 +29,11 @@ name = "LeanSieve"
 # Checks each proof against its statement and against the permitted axioms.
 [[lean_lib]]
 name = "Audit"
+
+# Third-party files, copied without change. See vendor/formal-papers/README.md.
+# The options are the options of the source project that these files need.
+[[lean_lib]]
+name = "PaperLib"
+srcDir = "vendor/formal-papers"
+globs = ["PaperLib.+"]
+leanOptions = { maxSynthPendingDepth = 3, weak.linter.style.header = false }

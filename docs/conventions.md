@@ -39,6 +39,11 @@
 - Follow the Mathlib naming and style guides. The Mathlib standard linters run on every
   build.
 
+## Third-party files
+
+`vendor/` holds unchanged copies of files from other projects. Each directory has a README
+with the source, the commit and the licence. Do not edit a copied file.
+
 ## Before a claim of novelty
 
 Search Mathlib, the PrimeNumberTheoremAnd project, the projects in

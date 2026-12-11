@@ -13,3 +13,5 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A survey of sieve theory in other Lean projects, in `docs/prior-art.md`.
 - Statements of Chen's theorem: `ChenTwinTheorem`, `ChenTwinCountBound` and
   `ChenGoldbachTheorem`. No proof yet.
+- The beta sieve and the fundamental lemma from formal-papers, as unchanged copies in
+  `vendor/formal-papers`.
