@@ -25,6 +25,8 @@ The check enforces these rules:
 - A `proved` node needs `proved` nodes only.
 - A `stated` node names a statement. A `planned` node names none.
 - Each statement that a node names is a definition in `Challenge/`. One node names it.
+- Each statement in `Challenge/` has a node. A statement is a line `def Name : Prop`. A
+  definition with an argument, such as `def IsP2 (n : ℕ) : Prop`, is not a statement.
 
 When a proof merges, change the state of its node in the same pull request.
 

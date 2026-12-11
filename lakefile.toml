@@ -37,3 +37,9 @@ name = "PaperLib"
 srcDir = "vendor/formal-papers"
 globs = ["PaperLib.+"]
 leanOptions = { maxSynthPendingDepth = 3, weak.linter.style.header = false }
+
+# `scripts/task compare` writes this library: one theorem without a proof for each line of
+# Audit.lean. It is not a default target, so no other verb builds it.
+[[lean_lib]]
+name = "AuditHoles"
+srcDir = ".lake/audit-holes"
