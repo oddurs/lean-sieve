@@ -10,9 +10,11 @@ public import LeanSieve.Chen.Statements
 public import LeanSieve.Chen.Weighted
 public import LeanSieve.Chen.WeightedExtended
 public import LeanSieve.FundamentalLemma
+public import LeanSieve.LinearSieve.Adjoint
 public import LeanSieve.LinearSieve.BetaSieve
 public import LeanSieve.LinearSieve.ExpIntegral
 public import LeanSieve.LinearSieve.Functions
+public import LeanSieve.LinearSieve.Identification
 public import LeanSieve.LinearSieve.Iterates
 public import LeanSieve.LinearSieve.Monotone
 public import LeanSieve.LinearSieve.PartialSummation
