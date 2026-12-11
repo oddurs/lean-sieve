@@ -38,7 +38,13 @@ The body says why the change exists. A commit message does not credit a tool.
 | `scripts/task lint` | Checks statement-file imports, then builds with warnings as errors |
 | `scripts/task test` | Runs the audit and the workflow tests |
 | `scripts/task build` | Builds every library |
+| `scripts/task kernel` | Replays every declaration through the kernel in a new process |
 | `scripts/task check` | All of the above |
+
+`scripts/task kernel` runs `lake check`. The command exports the default targets and their
+imports, Mathlib included, and replays the export. The replay takes about 4 minutes. On
+Linux the command needs `bwrap` (package `bubblewrap`). On other systems the replay runs
+without the sandbox, and CI runs the sandboxed check.
 
 Lean has no source formatter, so `scripts/task fmt` does nothing.
 
@@ -47,3 +53,8 @@ Lean has no source formatter, so `scripts/task fmt` does nothing.
 Read [docs/conventions.md](docs/conventions.md) before you add a statement or a proof.
 The two rules that matter most: a statement goes in `Challenge/` and imports only Mathlib,
 and a proved statement gets an `audit` line in `Audit.lean`.
+
+No tool checks that a statement says what the mathematics says. A pull request that adds or
+changes a statement in `Challenge/` needs a statement review by someone who did not write the
+statement. The procedure is in [docs/statement-review.md](docs/statement-review.md). The
+reviewer records the result in the pull request.

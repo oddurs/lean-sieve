@@ -234,12 +234,48 @@ cp "$root/.githooks/pre-commit" "$root/.githooks/pre-push" .githooks/
 git add -A
 git commit -q -m "chore: add hooks"
 git config core.hooksPath .githooks
-echo change >>tracked.txt
-expect "pre-commit hides git's variables from the toolchain" git commit -q -am "chore: change"
 git checkout -q -b feat/push-test
+echo change >>tracked.txt
+expect "pre-commit accepts a commit on a feature branch and hides git's variables" \
+  git commit -q -am "chore: change"
 expect "pre-push hides git's variables from the toolchain" git push -q origin feat/push-test
 git checkout -q main
 refute "pre-push refuses a push to the default branch" git push -q origin main
+before=$(git rev-parse main)
+echo change >>tracked.txt
+refute "pre-commit refuses a commit on the default branch" git commit -q -am "chore: change"
+if git commit -q -am "chore: change" 2>&1 | grep -q 'scripts/agent start <type>/<slug>'; then
+  pass "the refusal names the command to run instead"
+else
+  fail "the refusal names the command to run instead"
+fi
+if [ "$(git rev-parse main)" = "$before" ]; then
+  pass "the default branch did not move"
+else
+  fail "the default branch did not move"
+fi
+git checkout -q --detach
+expect "pre-commit accepts a commit on a detached HEAD" git commit -q -am "chore: change"
+
+# A new repository has no remote default branch until the first push.
+new_repo() {
+  git init -q -b main "$1"
+  cd "$1"
+  git config user.name test
+  git config user.email test@example.invalid
+  mkdir -p scripts
+  cp "$tmp/repo/scripts/task" scripts/task
+  cp -R "$tmp/repo/.githooks" .githooks
+  git config core.hooksPath .githooks
+  git add -A
+}
+new_repo "$tmp/no-remote"
+expect "pre-commit accepts the first commit without a remote" git commit -q -m "chore: initial commit"
+git init -q --bare "$tmp/empty.git"
+new_repo "$tmp/empty-remote"
+git remote add origin "$tmp/empty.git"
+expect "pre-commit accepts the first commit with an empty remote" \
+  git commit -q -m "chore: initial commit"
 
 if [ "$failures" -gt 0 ]; then
   echo "test-workflow: $failures failure(s)" >&2

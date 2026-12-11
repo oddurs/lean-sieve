@@ -15,7 +15,7 @@ Read [docs/conventions.md](docs/conventions.md) before you change a `.lean` file
 ## The one interface
 
 Call the toolchain through `scripts/task` only: `fmt`, `fmt:check`, `lint`, `test`, `build`,
-`check`. CI and the hooks call the same verbs.
+`kernel`, `check`. CI and the hooks call the same verbs.
 
 ## Attribution
 
@@ -30,6 +30,11 @@ a comment, a doc or a release note. Do not add a tracked file or directory named
   negation or give a counterexample, and report it.
 - Do not move the difficulty into a helper lemma that restates the goal.
 - Do not cite a result as known without a reference that you have read.
+
+The kernel does not check a statement against the mathematics. Before the merge, a reviewer
+who did not write the statement follows [docs/statement-review.md](docs/statement-review.md)
+for each new or changed statement in `Challenge/`. The reviewer records the result in the
+pull request.
 
 ## Proofs
 
